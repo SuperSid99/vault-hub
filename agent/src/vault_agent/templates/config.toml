@@ -3,36 +3,57 @@
 [agent]
 vault = "/path/to/your/vault"
 provider = "claude-login"      # which provider below is used by default
+# When the provider can't run (usage limit, rate limit, signed out, not installed, unreachable), the task moves
+# to the next one here, at the same model size. A provider that hit a limit is skipped for cooldown_minutes.
+fallback = []                  # e.g. ["codex", "gemini", "ollama"]
+cooldown_minutes = 30
 # Refuse to run unless this file exists in the vault. Use it when the vault lives on a drive that may not be
 # mounted: an empty mount point would otherwise look like an empty vault. Syncthing vaults have .stfolder.
 # require_marker = ".stfolder"
 
-# Model routing: providers with a `models` table pick haiku / sonnet / opus per task.
-# Skills set their model in their properties (model: opus); free-form @agent requests are triaged by
-# a short haiku call; you can also force one with "@agent opus: ..."; a failed run retries one tier up.
+# Model sizes: providers with a `models` table run each task on a small, medium or large model.
+# Skills set theirs in their properties (model: large); free-form @agent requests are triaged by one short
+# call to the small model; you can choose with "@agent large: ..."; a failed run retries one size up.
+# (haiku / sonnet / opus work as names for small / medium / large.)
 [routing]
-default = "sonnet"
-routine = "sonnet"              # the daily routine...
-routine_big_after_notes = 15    # ...but opus when more notes than this changed
+default = "medium"
+routine = "medium"              # the daily routine...
+routine_big_after_notes = 15    # ...but large when more notes than this changed
 escalate_on_failure = true
 
-# Claude through Claude Code, using a Claude subscription. Install Claude Code and run `claude` once to sign in.
+# ---- Coding-agent CLIs, using your subscription's sign-in. Each gets only the vault tools (see docs/agent.md).
+
+# Claude Code with a Claude plan. Install Claude Code and run `claude` once to sign in.
 [providers.claude-login]
 type = "claude-code"
 model = "sonnet"
-models = { haiku = "haiku", sonnet = "sonnet", opus = "opus" }
+models = { small = "haiku", medium = "sonnet", large = "opus" }
+
+# Codex CLI with a ChatGPT plan. Install it (npm install -g @openai/codex) and run `codex login` once.
+# Sizes here are reasoning effort on Codex's default model; set `model` to pin one.
+[providers.codex]
+type = "codex"
+models = { small = { effort = "low" }, medium = { effort = "medium" }, large = { effort = "high" } }
+
+# Gemini CLI with a Google account. Install it (npm install -g @google/gemini-cli) and run `gemini` once to sign in.
+[providers.gemini]
+type = "gemini-cli"
+model = "gemini-2.5-flash"
+models = { small = "gemini-2.5-flash-lite", medium = "gemini-2.5-flash", large = "gemini-2.5-pro" }
+
+# ---- APIs and local models
 
 # Claude through the Anthropic API. Sign in with `ant auth login`, or set ANTHROPIC_API_KEY in secrets.env.
 [providers.claude]
 type = "anthropic"
 model = "claude-opus-5-5"
 effort = "medium"              # low / medium / high / xhigh / max
-models = { haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-5", opus = "claude-opus-5-5" }
+models = { small = "claude-haiku-5-5", medium = "claude-sonnet-5-5", large = "claude-opus-5-5" }
 fallbacks = "default"          # re-run on a fallback model if the request is declined
 
 # Local models with Ollama, on this machine or another one on your network
 # (e.g. base_url = "http://my-mac:11434/v1", with Ollama started with OLLAMA_HOST=0.0.0.0).
-# The model must support tool calling.
+# The model must support tool calling. Add `models = { small = "...", large = "..." }` if you pull several.
 [providers.ollama]
 type = "openai-compatible"
 base_url = "http://localhost:11434/v1"

@@ -22,7 +22,7 @@ The routine in [[Agent/Routines/Daily]] runs every morning (07:00 unless you cha
 Leave a question for it by starting a line with `Q:` or tagging it `#question`.
 
 ## Which model it uses
-It picks the cheapest model that will do the job well. Skills have a default (set by `model:` in the skill's properties: `/format` uses Haiku, `/summarize`, `/todos`, `/cleanup` use Sonnet, `/answer` and `/plan` use Opus). Free-form requests are triaged by a quick Haiku call. The daily routine uses Sonnet, or Opus when more than 15 notes changed. If a run fails it retries once on the next bigger model. To choose yourself, write `@agent opus: ...` (or `haiku:` / `sonnet:`). [[Agent/Activity]] shows which model ran and why.
+It picks the smallest model that will do the job well. Skills have a default size (set by `model:` in the skill's properties: `/format` uses small, `/summarize`, `/todos`, `/cleanup` use medium, `/answer` and `/plan` use large). Free-form requests are triaged by a quick call to the small model. The daily routine uses medium, or large when many notes changed. If a run fails it retries once on the next size up, and if the AI service is unavailable (for example you've hit your plan's usage limit) it moves to the next service you set up. To choose the size yourself, write `@agent large: ...` (or `small:` / `medium:`). [[Agent/Activity]] shows which model ran and why.
 
 ## How to recognise its work
 - **Purple callouts with a robot icon** (`> [!agent]`) are written by the agent, with a timestamp. Nothing else uses this style.

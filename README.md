@@ -5,7 +5,7 @@ Turn a Raspberry Pi (or any always-on Linux box) into a home for your Obsidian v
 - **Live sync** to your Mac, PC, iPhone, iPad and Android with [Syncthing](https://syncthing.net): no cloud account, no subscription.
 - **History and backups:** every hour the vault is committed to git (optionally pushed to a private GitHub repo), and every night an encrypted [restic](https://restic.net) snapshot is taken.
 - **Reach it from anywhere** with [Tailscale](https://tailscale.com), without opening ports.
-- **A personal assistant inside your vault** (`vault-agent`): write `@agent …` in any note and the answer appears under it a couple of minutes later. Every morning it tidies up, summarises, collects todos, answers open questions and writes you a briefing. It works with Claude (subscription or API), local models through Ollama, or any OpenAI-compatible provider.
+- **A personal assistant inside your vault** (`vault-agent`): write `@agent …` in any note and the answer appears under it a couple of minutes later. Every morning it tidies up, summarises, collects todos, answers open questions and writes you a briefing. It works with your Claude, ChatGPT or Google plan (through Claude Code, Codex CLI or Gemini CLI), the Anthropic API, local models through Ollama, or any OpenAI-compatible provider, and falls back to the next one when a plan hits its usage limit.
 
 The agent is built to be trusted in your notes:
 
@@ -13,20 +13,20 @@ The agent is built to be trusted in your notes:
 |---|---|
 | **Everything it does is marked** | Its writing is in purple `> [!agent]` callouts; notes it touched get an `agent_edited` property; its own notes live in `Agent/`. |
 | **It asks before anything structural** | Moving, renaming, merging, trashing or rewriting your notes are *suggestions* you approve with a tick box. |
-| **Rules enforced in code, not just the prompt** | It can only act through a small set of vault tools that refuse big deletions, edits outside the vault, hidden folders (`.obsidian`, `.git`, …) and new notes outside `Agent/`. With Claude Code it gets no shell, file or web access at all. |
+| **Rules enforced in code, not just the prompt** | It can only act through a small set of vault tools that refuse big deletions, edits outside the vault, hidden folders (`.obsidian`, `.git`, …) and new notes outside `Agent/`. Claude Code and Gemini CLI get no shell, file or web tools at all; Codex's shell runs read-only with no network. |
 | **Every run is a git commit** | Review or undo anything with git; `Agent/Activity.md` logs each run, the model used and why. |
-| **It picks the right model** | Quick jobs go to a small model, hard ones to a big one; you can override per request (`@agent opus: …`). |
+| **It picks the right model** | Quick jobs go to a small model, hard ones to a large one; you can choose per request (`@agent large: …`). |
 
 ## How it fits together
 
 ```
  Mac / PC / iPhone / iPad / Android          the hub (Raspberry Pi or any Linux box)
  ┌──────────────────────────┐   Syncthing    ┌──────────────────────────────────────────┐
- │ Obsidian  ⇄  your vault  │ ◀────────────▶ │ vault folder ── git (hourly) ── GitHub    │
- └──────────────────────────┘ (LAN/Tailscale)│      │       └─ restic (nightly)          │
-                                             │  vault-agent (cron: every 2 min + daily)  │
-                                             │      └─ model: Claude Code / Claude API / │
-                                             │               Ollama / OpenAI-compatible  │
+ │ Obsidian  ⇄  your vault  │ ◀────────────▶ │ vault folder ── git (hourly) ── GitHub   │
+ └──────────────────────────┘ (LAN/Tailscale)│      │       └─ restic (nightly)         │
+                                             │  vault-agent (cron: every 2 min + daily) │
+                                             │      └─ Claude Code, Codex, Gemini CLI,  │
+                                             │         Claude API, Ollama, OpenAI API   │
                                              └──────────────────────────────────────────┘
 ```
 
@@ -78,8 +78,6 @@ docs/           device setup and agent guide
 
 ## Roadmap
 
-- More agents: Codex CLI and Gemini CLI alongside Claude Code; one model-size scale (small / medium / large)
-  for every provider; fallback to the next provider when one hits a usage limit.
 - The vault tools as a standalone MCP service, with agents running as a separate user that can't write the
   vault directly, and optional access from Claude Desktop, Cursor and others over Tailscale.
 - `install.sh` that asks a few questions and runs the setup for you; `uninstall.sh`; a Docker image.

@@ -84,14 +84,6 @@ def load_config() -> dict:
     return cfg
 
 
-def provider_cfg(cfg: dict, name: str | None) -> tuple[str, dict]:
-    name = name or os.environ.get("VAULT_AGENT_PROVIDER") or cfg["agent"]["provider"]
-    providers = cfg.get("providers", {})
-    if name not in providers:
-        sys.exit(f"provider {name!r} is not in config.toml (have: {', '.join(providers)})")
-    return name, providers[name]
-
-
 def load_json(name: str) -> dict:
     f = STATE_DIR / name
     return json.loads(f.read_text()) if f.exists() else {}
@@ -150,70 +142,142 @@ def activity(root: Path, line: str):
         fh.write(f"- {stamp()} · {line}\n")
 
 
-TIERS = ("haiku", "sonnet", "opus")
-NO_ESCALATE = ("authentication", "rate limit", "usage limit", "not installed", "declined")
+TIERS = ("small", "medium", "large")
+TIER_ALIASES = {"haiku": "small", "sonnet": "medium", "opus": "large", "low": "small", "high": "large"}
+TIER_WORDS = "small|medium|large|haiku|sonnet|opus"
+COOLDOWN_FILE = "unavailable.json"
 
 
-def tier_model(pcfg: dict, tier: str | None) -> str | None:
-    """Model name for a tier on this provider, or None if the provider doesn't do tiers (e.g. Ollama)."""
-    models = pcfg.get("models", {})
-    return models.get(tier) if tier else None
+def norm_tier(x) -> str | None:
+    """'opus' -> 'large', 'Medium' -> 'medium'; None for anything that isn't a tier."""
+    t = str(x or "").strip().lower()
+    t = TIER_ALIASES.get(t, t)
+    return t if t in TIERS else None
 
 
-def triage(cfg: dict, pcfg: dict, request: str, context: str) -> tuple[str, str]:
-    """Ask the cheapest model which tier this request needs. Returns (tier, reason)."""
-    default = cfg.get("routing", {}).get("default", "sonnet")
-    if not pcfg.get("models"):
-        return default, "provider has no model tiers"
-    prompt = ("You route requests for a note-taking assistant to the cheapest model that will do them well.\n"
-              "haiku: mechanical work (formatting, extracting, short factual lookups, simple lists).\n"
-              "sonnet: most work (summaries, todos, organising, ordinary questions, rewriting a paragraph).\n"
-              "opus: hard work (multi-step reasoning, planning and strategy, synthesis across many notes, "
-              "careful writing, ambiguous or high-stakes questions).\n"
-              f"Context: {context}\nRequest: {request}\n\n"
-              "Reply with one word (haiku, sonnet or opus), then ' - ' and a reason of at most 8 words.")
-    out = backends.ask(pcfg, tier_model(pcfg, "haiku"), prompt)
-    m = re.match(r"\W*(haiku|sonnet|opus)\b\W*(.*)", out.strip(), re.I | re.S)
+def tier_settings(pcfg: dict, tier: str | None) -> dict:
+    """What to change in a provider's settings to run at this tier: {"model": ...} and/or {"effort": ...}.
+    `models` may use small/medium/large or haiku/sonnet/opus as keys; a value is a model name or a table such as
+    { model = "...", effort = "low" }. Empty when the provider has no tiers (it then always uses `model`)."""
+    if not tier:
+        return {}
+    models = pcfg.get("models") or {}
+    legacy = {v: k for k, v in TIER_ALIASES.items() if k in ("haiku", "sonnet", "opus")}
+    v = models.get(tier, models.get(legacy.get(tier, ""), None))
+    if v is None:
+        return {}
+    return {"model": v} if isinstance(v, str) else dict(v)
+
+
+def provider_chain(cfg: dict, first: str | None) -> list[str]:
+    """The provider to use, then the fallbacks from [agent] fallback, skipping ones that are cooling down after
+    hitting a limit (unless every one is)."""
+    names = [first or os.environ.get("VAULT_AGENT_PROVIDER") or cfg["agent"]["provider"]]
+    for n in cfg["agent"].get("fallback", []):
+        if n not in names:
+            names.append(n)
+    for n in names:
+        if n not in cfg.get("providers", {}):
+            sys.exit(f"provider {n!r} is not in config.toml (have: {', '.join(cfg.get('providers', {}))})")
+    cool = load_json(COOLDOWN_FILE)
+    ready = [n for n in names if cool.get(n, {}).get("until", 0) <= time.time()]
+    return ready or names
+
+
+def cool_down(cfg: dict, name: str, why: str):
+    minutes = float(cfg.get("agent", {}).get("cooldown_minutes", 30))
+    cool = load_json(COOLDOWN_FILE)
+    cool[name] = {"until": time.time() + minutes * 60, "why": why[:200]}
+    save_json(COOLDOWN_FILE, cool)
+
+
+def clear_cool_down(name: str):
+    cool = load_json(COOLDOWN_FILE)
+    if cool.pop(name, None) is not None:
+        save_json(COOLDOWN_FILE, cool)
+
+
+TRIAGE_PROMPT = """You route requests for a note-taking assistant to the cheapest model size that will do them well.
+small: mechanical work (formatting, extracting, short factual lookups, simple lists).
+medium: most work (summaries, todos, organising, ordinary questions, rewriting a paragraph).
+large: hard work (multi-step reasoning, planning and strategy, synthesis across many notes, careful writing, \
+ambiguous or high-stakes questions).
+Context: {context}
+Request: {request}
+
+Reply with one word (small, medium or large), then ' - ' and a reason of at most 8 words."""
+
+
+def triage(cfg: dict, chain: list[str], request: str, context: str) -> tuple[str, str]:
+    """Ask the smallest model which size this request needs. Returns (tier, reason)."""
+    default = norm_tier(cfg.get("routing", {}).get("default")) or "medium"
+    tiered = [n for n in chain if cfg["providers"][n].get("models")]
+    if not tiered:
+        return default, "provider has no model sizes"
+    prompt = TRIAGE_PROMPT.format(context=context, request=request)
+    out = ""
+    for name in tiered:
+        pcfg = cfg["providers"][name]
+        out = backends.ask(pcfg, tier_settings(pcfg, "small").get("model"), prompt, STATE_DIR)
+        if out.strip():
+            break
+    m = re.match(rf"\W*({TIER_WORDS})\b\W*(.*)", out.strip(), re.I | re.S)
     if not m:
         return default, f"triage unclear ({out[:40]!r}), using default"
-    return m.group(1).lower(), m.group(2).strip().splitlines()[0][:80] if m.group(2).strip() else "triage"
+    reason = m.group(2).strip().splitlines()[0][:80] if m.group(2).strip() else "triage"
+    return norm_tier(m.group(1)), reason
 
 
 def execute(cfg: dict, provider: str | None, trigger: str, task: str, vault: Vault,
             tier: str | None = None, why: str = "") -> backends.RunResult:
     """Run one task with git snapshots before and after, and an Activity.md entry.
-    tier picks the model (haiku/sonnet/opus) on providers that define `models`; a failed run is retried
-    once on the next tier up."""
+    tier picks the model size on providers that define `models`. A failed run is retried once on the next size
+    up; when a provider is unavailable (usage limit, sign-in, not installed...) the task moves to the next
+    provider in the chain."""
     root = vault.root
     git_commit(root, f"snapshot before agent {trigger}")
-    pname, pcfg = provider_cfg(cfg, provider)
     claude_md = (root / "CLAUDE.md").read_text(encoding="utf-8") if (root / "CLAUDE.md").exists() else ""
     system = SYSTEM_PROMPT.format(claude_md=claude_md.strip(), agent_dir=AGENT_DIR)
     escalate = cfg.get("routing", {}).get("escalate_on_failure", True)
-    while True:
-        run_cfg = dict(pcfg)
-        if tier_model(pcfg, tier):
-            run_cfg["model"] = tier_model(pcfg, tier)
-        print(f"[{stamp()}] {trigger} via {pname}/{run_cfg.get('model', '?')} ({tier or 'fixed'}: {why or '-'})")
-        t0 = time.time()
-        res = backends.run(run_cfg, system, task, vault)
-        secs = int(time.time() - t0)
-        status = "ok" if res.ok else f"FAILED: {res.error}"
-        changes = f"edited {len(vault.edited)}, created {len(vault.created)}, blocks {vault.blocks}, suggestions {len(vault.suggested)}"
-        tokens = f"{res.usage.get('input', 0)}+{res.usage.get('output', 0)} tok" if res.usage else ""
-        summary = (res.text or res.error or "").strip().splitlines()[0][:160] if (res.text or res.error) else ""
-        touched = sorted(vault.edited | vault.created)
-        links = ", ".join(f"[[{t[:-3] if t.endswith('.md') else t}]]" for t in touched[:8])
-        model_note = f"{pname}/{res.model or run_cfg.get('model', '?')}" + (f" ({why})" if why else "")
-        activity(root, f"**{trigger}** · {model_note} · {status} · {changes} · {tokens} · {secs}s"
-                       + (f" · {links}" if links else "") + (f"\n  - {summary}" if summary else ""))
-        sha = git_commit(root, f"agent({trigger}): {summary or status}"[:200])
-        print(f"  {status}; {changes}; {tokens}; commit {sha or '-'}\n  {res.text[:500]}")
-        nxt = TIERS[TIERS.index(tier) + 1] if tier in TIERS[:-1] else None
-        if res.ok or not escalate or not nxt or not tier_model(pcfg, nxt) \
-                or any(s in res.error.lower() for s in NO_ESCALATE):
+    tier = norm_tier(tier)
+    chain = provider_chain(cfg, provider)
+    res = backends.RunResult(ok=False, error="no provider ran")
+    for i, pname in enumerate(chain):
+        pcfg = cfg["providers"][pname]
+        t, w = tier, why
+        while True:
+            run_cfg = {**pcfg, **tier_settings(pcfg, t)}
+            label = run_cfg.get("model") or pcfg.get("type", "?")
+            print(f"[{stamp()}] {trigger} via {pname}/{label} ({t or 'fixed'}: {w or '-'})")
+            t0 = time.time()
+            res = backends.run(run_cfg, system, task, vault)
+            secs = int(time.time() - t0)
+            status = "ok" if res.ok else f"FAILED: {res.error}"
+            changes = (f"edited {len(vault.edited)}, created {len(vault.created)}, blocks {vault.blocks}, "
+                       f"suggestions {len(vault.suggested)}")
+            tokens = f"{res.usage.get('input', 0)}+{res.usage.get('output', 0)} tok" if res.usage else ""
+            summary = (res.text or res.error or "").strip().splitlines()[0][:160] if (res.text or res.error) else ""
+            touched = sorted(vault.edited | vault.created)
+            links = ", ".join(f"[[{x[:-3] if x.endswith('.md') else x}]]" for x in touched[:8])
+            model_note = f"{pname}/{res.model or label}" + (f" ({w})" if w else "")
+            activity(root, f"**{trigger}** · {model_note} · {status} · {changes} · {tokens} · {secs}s"
+                           + (f" · {links}" if links else "") + (f"\n  - {summary}" if summary else ""))
+            sha = git_commit(root, f"agent({trigger}): {summary or status}"[:200])
+            print(f"  {status}; {changes}; {tokens}; commit {sha or '-'}\n  {res.text[:500]}")
+            if res.ok or res.kind == "unavailable" or "declined" in res.error.lower():
+                break
+            nxt = TIERS[TIERS.index(t) + 1] if t in TIERS[:-1] else None
+            if not escalate or not nxt or not tier_settings(pcfg, nxt):
+                break
+            t, w = nxt, f"retry on a bigger model after: {res.error[:60]}"
+        if res.ok:
+            clear_cool_down(pname)
             break
-        tier, why = nxt, f"retry on a bigger model after: {res.error[:60]}"
+        if res.kind != "unavailable":
+            break
+        cool_down(cfg, pname, res.error)
+        if i + 1 < len(chain):
+            why = f"{pname} unavailable, using {chain[i + 1]}" + (f"; {why}" if why else "")
     git_push(root)
     return res
 
@@ -296,9 +360,9 @@ def handle_requests(cfg: dict, provider: str | None, pending: dict[str, list]):
         for q in reqs:
             req = q["request"]
             sk = ""
-            forced = re.match(r"\(?(haiku|sonnet|opus)\)?[:\s]\s*(.*)", req, re.I)
-            if forced:                              # "@agent opus: ..." picks the model yourself
-                tiers.append((forced.group(1).lower(), "you asked for it"))
+            forced = re.match(rf"\(?({TIER_WORDS})\)?\s*:\s*(.*)", req, re.I)
+            if forced:                              # "@agent large: ..." (or opus:) picks the size yourself
+                tiers.append((norm_tier(forced.group(1)), "you asked for it"))
                 req = forced.group(2)
             if req.startswith("/"):
                 name, _, rest = req[1:].partition(" ")
@@ -306,18 +370,18 @@ def handle_requests(cfg: dict, provider: str | None, pending: dict[str, list]):
                 if body is None:
                     names = sorted(f.stem for f in (root / AGENT_DIR / "Skills").glob("*.md"))
                     sk = f"(There is no skill called /{name}. Tell the owner, and list the skills: {', '.join(names)}.)"
-                    tiers.append(("haiku", "unknown skill"))
+                    tiers.append(("small", "unknown skill"))
                 else:
                     fm, instructions = split_frontmatter(body)
                     chosen_provider = chosen_provider or fm.get("provider")
                     if not forced:
-                        tiers.append((str(fm.get("model", "sonnet")).lower(), f"/{name} skill default"))
+                        tiers.append((norm_tier(fm.get("model")) or "medium", f"/{name} skill default"))
                     sk = f"Skill /{name}: follow these instructions:\n{instructions.strip()}\nExtra input: {rest or '(none)'}"
             elif not forced:
-                _, pc = provider_cfg(cfg, chosen_provider)
-                tiers.append(triage(cfg, pc, req, f"request left in a note of {note_words} words"))
+                tiers.append(triage(cfg, provider_chain(cfg, chosen_provider), req,
+                                    f"request left in a note of {note_words} words"))
             blocks.append(f"- line {q['line']}: `{q['text']}`\n  {sk}".rstrip())
-        tiers = [(t, w) for t, w in tiers if t in TIERS] or [("sonnet", "default")]
+        tiers = [(t, w) for t, w in tiers if t in TIERS] or [("medium", "default")]
         tier, why = max(tiers, key=lambda tw: TIERS.index(tw[0]))
         task = (f"Today is {now():%A %Y-%m-%d %H:%M}.\n\nThe owner left these @agent requests in the note "
                 f"`{path}`:\n\n" + "\n".join(blocks) + "\n\nRead the note first. Handle each request. For each one, "
@@ -375,7 +439,7 @@ def handle_suggestions(cfg: dict, provider: str | None) -> int:
                         f"Title: {s['title']}\nAction: {s['action_type']}\nNote: {s.get('path')}\n"
                         f"New path: {s.get('new_path')}\nReason: {s['reason']}\nInstructions: {s.get('instructions')}\n\n"
                         "For this approved change you may rewrite the named note(s) and create the named new note.")
-                res = execute(cfg, provider, f"apply {sid}", task, vault, tier="sonnet", why="approved change")
+                res = execute(cfg, provider, f"apply {sid}", task, vault, tier="medium", why="approved change")
                 ok, result = res.ok, (res.text or res.error)[:200]
         except Exception as e:  # noqa: BLE001 - record any failure on the suggestion itself
             ok, result = False, str(e)
@@ -422,12 +486,12 @@ def run_routine(cfg: dict, provider: str | None, name: str, force: bool = False)
             f"Routine instructions:\n{instructions.strip()}")
     rcfg = cfg.get("routing", {})
     big = int(rcfg.get("routine_big_after_notes", 15))
-    if fm.get("model"):
-        tier, why = str(fm["model"]).lower(), "set in the routine"
+    if norm_tier(fm.get("model")):
+        tier, why = norm_tier(fm["model"]), "set in the routine"
     elif len(changed) > big:
-        tier, why = "opus", f"{len(changed)} notes changed (more than {big})"
+        tier, why = "large", f"{len(changed)} notes changed (more than {big})"
     else:
-        tier, why = rcfg.get("routine", "sonnet"), f"{len(changed)} notes changed"
+        tier, why = norm_tier(rcfg.get("routine")) or "medium", f"{len(changed)} notes changed"
     res = execute(cfg, provider or fm.get("provider"), name.lower(), task, vault, tier=tier, why=why)
     if res.ok:
         state[name] = time.time()
@@ -461,9 +525,17 @@ def main(argv=None):
         sys.exit(f"vault {root} not mounted/available" + (f" (no {marker})" if marker else ""))
 
     if args.cmd == "status":
-        pname, pcfg = provider_cfg(cfg, args.provider)
         pending, settling = find_requests(Vault(root, STATE_DIR))
-        print(f"vault: {root}\nprovider: {pname} ({pcfg.get('type')}, {pcfg.get('model', '')})")
+        print(f"vault: {root}")
+        cool = load_json(COOLDOWN_FILE)
+        for n in [args.provider or cfg["agent"]["provider"], *cfg["agent"].get("fallback", [])]:
+            pc = cfg["providers"].get(n, {})
+            c = cool.get(n, {})
+            note = (f"; resting until {dt.datetime.fromtimestamp(c['until']):%H:%M} ({c.get('why', '')[:60]})"
+                    if c.get("until", 0) > time.time() else "")
+            sizes = ", ".join(f"{t}={tier_settings(pc, t).get('model') or tier_settings(pc, t).get('effort')}"
+                              for t in TIERS if tier_settings(pc, t))
+            print(f"provider: {n} ({pc.get('type', '?')}{'; ' + sizes if sizes else ''}){note}")
         print(f"pending @agent requests: {sum(map(len, pending.values()))} in {len(pending)} notes; {settling} notes still being edited")
         for k, v in load_json("routines.json").items():
             print(f"routine {k}: last run {dt.datetime.fromtimestamp(v):%Y-%m-%d %H:%M}")
@@ -489,7 +561,7 @@ def main(argv=None):
             run_routine(cfg, args.provider, args.name, force=args.force)
         elif args.cmd == "ask":
             vault = Vault(root, STATE_DIR)
-            tier, why = triage(cfg, provider_cfg(cfg, args.provider)[1], args.text, "asked from the terminal")
+            tier, why = triage(cfg, provider_chain(cfg, args.provider), args.text, "asked from the terminal")
             execute(cfg, args.provider, "ask", f"Today is {now():%A %Y-%m-%d %H:%M}. Request from the owner "
                     f"(terminal): {args.text}\nIf you produce something worth keeping, put it in a note under "
                     f"{AGENT_DIR}/; otherwise just answer.", vault, tier=tier, why=why)

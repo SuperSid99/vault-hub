@@ -19,7 +19,7 @@ Add `--provider NAME` to any command to use a different provider for that run.
 
 - `Agent/README.md`: how to use it, written for you (the vault owner).
 - `Agent/Skills/*.md`: `/summarize`, `/todos`, `/format`, `/answer`, `/plan`, `/cleanup`. A skill is a note:
-  edit it, or add a new note to create a new `/command`. Properties: `model:` (haiku / sonnet / opus) and
+  edit it, or add a new note to create a new `/command`. Properties: `model:` (small / medium / large) and
   `provider:`.
 - `Agent/Routines/Daily.md`: what the morning run does. Add more routines and schedule them with
   `vault-agent routine NAME`.
@@ -36,37 +36,67 @@ The agent writes `Agent/Daily/` (briefings), `Agent/Suggestions.md` and `Agent/A
 [agent]
 vault = "/home/you/vaults/main"
 provider = "claude-login"
+fallback = ["codex", "ollama"]   # used in turn when the one before can't run
+cooldown_minutes = 30            # how long a provider that hit a limit is left alone
 require_marker = ".stfolder"     # refuse to run if the vault's drive isn't mounted
 ```
 
 ### Providers
 
-| Type | For | Credentials |
+| Type | For | Sign-in |
 |---|---|---|
-| `claude-code` | Claude with a **Claude subscription**, through the Claude Code CLI | Install Claude Code and run `claude` once to sign in. |
+| `claude-code` | Claude with a **Claude plan**, through Claude Code | Install Claude Code, run `claude` once. |
+| `codex` | OpenAI models with a **ChatGPT plan**, through Codex CLI | `npm install -g @openai/codex`, then `codex login`. |
+| `gemini-cli` | Gemini with a **Google account**, through Gemini CLI | `npm install -g @google/gemini-cli`, run `gemini` once and choose *Sign in with Google*. |
 | `anthropic` | Claude through the **Anthropic API** | `ant auth login`, or `ANTHROPIC_API_KEY` in `secrets.env` |
 | `openai-compatible` | **Ollama**, LM Studio, OpenAI, OpenRouter, Groq, Mistral, … | `api_key_env` names the variable in `secrets.env`; none for local models |
 
-With `claude-code`, Claude Code runs with all of its own tools switched off (`--tools ""`) and only the vault
-tools available, served to it by vault-agent's MCP server. It ignores any `ANTHROPIC_API_KEY`, so runs always
-use your subscription.
+More types can be added by other Python packages: register a function
+`run(cfg, system, task, vault) -> RunResult` under the `vault_agent.backends` entry point group.
 
-Local models must support tool calling; small ones (3–8B) handle simple requests but struggle with the
-daily routine.
+**What the coding-agent CLIs can do.** They get the vault tools from vault-agent's MCP server, and as little
+else as each CLI allows:
 
-### Model routing
+| CLI | Its own tools | Notes |
+|---|---|---|
+| Claude Code | all switched off (`--tools ""`) | Only the vault tools exist in the session. |
+| Gemini CLI | denied by a policy file that allows only the vault server's tools | Passed as an admin policy, so it outranks your own Gemini settings. |
+| Codex CLI | its shell stays, inside Codex's **read-only sandbox** | Commands it runs can read files but can't write anything or use the network, so changes to the vault still only happen through the vault tools. They can read other files your user can read; running agents as a separate user is on the roadmap. |
 
-Providers with a `models` table get the right size of model per task:
+The CLIs run in an empty working folder with your own CLI settings ignored where the CLI allows it, and API
+keys in the environment are hidden from them so they always use your plan's sign-in. Set `keep_api_keys = true`
+on a provider to let it use a key instead.
+
+Local models must support tool calling. Small ones (3–8B) handle simple requests but struggle with the daily
+routine; when a small model writes a tool call as text instead of calling it, vault-agent runs it anyway.
+
+### Model sizes
+
+Every provider can offer three sizes: `small`, `medium` and `large` (the Claude names `haiku`, `sonnet` and
+`opus` work too). A size can be a model, a reasoning effort, or both:
+
+```toml
+models = { small = "claude-haiku-5-5", medium = "claude-sonnet-5-5", large = "claude-opus-5-5" }
+models = { small = { effort = "low" }, medium = { effort = "medium" }, large = { effort = "high" } }   # Codex
+```
 
 - **Skills** use the `model:` in their properties.
-- **Free-form requests** are triaged by one short call to the small model ("haiku - formatting only").
-- **The daily routine** uses `routing.routine`, or the big model when more than
-  `routing.routine_big_after_notes` notes changed.
-- **You choose:** `@agent opus: …` (or `haiku:`, `sonnet:`).
-- **If a run fails** it's retried once on the next size up, except for sign-in, rate-limit and usage-limit
-  errors.
+- **Free-form requests** are triaged by one short call to the small model ("small - formatting only").
+- **The daily routine** uses `routing.routine`, or `large` when more than `routing.routine_big_after_notes`
+  notes changed.
+- **You choose:** `@agent large: …` (or `small:`, `medium:`, `opus:`, …). The colon matters: "@agent large
+  list of books" is an ordinary request.
+- **If a run fails** it's retried once on the next size up.
 
-A note with several requests is handled in one run, on the biggest model any of them needs.
+A note with several requests is handled in one run, on the biggest size any of them needs. Providers without
+`models` always use their `model`.
+
+### Falling back to another provider
+
+When a provider can't run at all (usage or rate limit, signed out, not installed, unreachable), the task moves
+to the next provider in `fallback`, at the same size, and the one that failed is skipped for
+`cooldown_minutes`. `vault-agent status` shows the chain and which providers are resting; Activity.md records
+each switch. Ordinary failures (a confused model, a refused edit) don't switch providers.
 
 ## The rules it can't break
 

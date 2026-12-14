@@ -47,12 +47,15 @@ class FakeModel:
     def run(self, cfg, system, task, vault):
         self.calls.append({"model": cfg.get("model"), "task": task, "system": system})
         if cfg.get("model") in self.fail_models:
-            return backends.RunResult(ok=False, model=cfg.get("model"), error=self.fail_models[cfg["model"]])
+            err = self.fail_models[cfg["model"]]
+            return backends.RunResult(ok=False, model=cfg.get("model"), error=err, kind=backends.classify_error(err))
         text = self.script(vault, task, cfg)
         return backends.RunResult(ok=True, text=text, model=cfg.get("model"), usage={"input": 10, "output": 5})
 
-    def ask(self, cfg, model, prompt):
+    def ask(self, cfg, model, prompt, state_dir=None):
         self.triage_calls.append((model, prompt))
+        if model in self.fail_models:
+            return ""
         return self.triage_reply
 
 
@@ -71,7 +74,12 @@ escalate_on_failure = true
 [providers.fake]
 type = "fake"
 model = "m-sonnet"
-models = {{ haiku = "m-haiku", sonnet = "m-sonnet", opus = "m-opus" }}
+models = {{ haiku = "m-haiku", sonnet = "m-sonnet", opus = "m-opus" }}   # old-style names still work
+
+[providers.backup]
+type = "fake"
+model = "b-medium"
+models = {{ small = "b-small", medium = "b-medium", large = {{ model = "b-large", effort = "high" }} }}
 
 [providers.flat]
 type = "fake"
@@ -89,6 +97,7 @@ def env(vault, tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "CONFIG_DIR", cfg_dir)
     monkeypatch.setattr(agent, "STATE_DIR", state_dir)
     fake = FakeModel()
+    backends.registry()
     monkeypatch.setitem(backends.BACKENDS, "fake", fake.run)
     monkeypatch.setattr(backends, "ask", fake.ask)
     return type("Env", (), {"vault": vault, "state": state_dir, "config": cfg_dir, "fake": fake})

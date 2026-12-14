@@ -60,4 +60,8 @@ def test_init_without_obsidian_folder_and_plain_folder_vault(tmp_path, monkeypat
 def test_template_config_is_valid_and_complete():
     cfg = tomllib.loads((setup._templates() / "config.toml").read_text())
     assert cfg["agent"]["provider"] in cfg["providers"]
-    assert {p["type"] for p in cfg["providers"].values()} <= {"anthropic", "openai-compatible", "claude-code"}
+    from vault_agent import agent, backends
+    assert {p["type"] for p in cfg["providers"].values()} <= set(backends.registry())
+    for name, p in cfg["providers"].items():               # every size resolves to a model or an effort
+        assert all(agent.tier_settings(p, t) for t in agent.TIERS) or not p.get("models"), name
+    assert agent.norm_tier(cfg["routing"]["default"]) and agent.norm_tier(cfg["routing"]["routine"])
