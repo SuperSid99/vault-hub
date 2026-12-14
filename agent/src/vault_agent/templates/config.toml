@@ -1,0 +1,52 @@
+# vault-agent configuration. Secrets go in secrets.env next to this file, never here.
+
+[agent]
+vault = "/path/to/your/vault"
+provider = "claude-login"      # which provider below is used by default
+# Refuse to run unless this file exists in the vault. Use it when the vault lives on a drive that may not be
+# mounted: an empty mount point would otherwise look like an empty vault. Syncthing vaults have .stfolder.
+# require_marker = ".stfolder"
+
+# Model routing: providers with a `models` table pick haiku / sonnet / opus per task.
+# Skills set their model in their properties (model: opus); free-form @agent requests are triaged by
+# a short haiku call; you can also force one with "@agent opus: ..."; a failed run retries one tier up.
+[routing]
+default = "sonnet"
+routine = "sonnet"              # the daily routine...
+routine_big_after_notes = 15    # ...but opus when more notes than this changed
+escalate_on_failure = true
+
+# Claude through Claude Code, using a Claude subscription. Install Claude Code and run `claude` once to sign in.
+[providers.claude-login]
+type = "claude-code"
+model = "sonnet"
+models = { haiku = "haiku", sonnet = "sonnet", opus = "opus" }
+
+# Claude through the Anthropic API. Sign in with `ant auth login`, or set ANTHROPIC_API_KEY in secrets.env.
+[providers.claude]
+type = "anthropic"
+model = "claude-opus-5-5"
+effort = "medium"              # low / medium / high / xhigh / max
+models = { haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-5", opus = "claude-opus-5-5" }
+fallbacks = "default"          # re-run on a fallback model if the request is declined
+
+# Local models with Ollama, on this machine or another one on your network
+# (e.g. base_url = "http://my-mac:11434/v1", with Ollama started with OLLAMA_HOST=0.0.0.0).
+# The model must support tool calling.
+[providers.ollama]
+type = "openai-compatible"
+base_url = "http://localhost:11434/v1"
+model = "qwen3:4b"
+
+# Any OpenAI-compatible provider: set the model, and the key in secrets.env.
+[providers.openai]
+type = "openai-compatible"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "CHANGE-ME"
+
+[providers.openrouter]
+type = "openai-compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = "CHANGE-ME"

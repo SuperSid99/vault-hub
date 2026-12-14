@@ -1,0 +1,16 @@
+#!/bin/bash
+# Daily restic snapshot of the vault and the agent's config; integrity check on Sundays. Run by cron.
+set -euo pipefail
+# shellcheck disable=SC1091
+. "$HOME/.config/vault-hub/hub.env"
+export RESTIC_REPOSITORY="$BACKUP_REPO" RESTIC_PASSWORD_FILE="$HOME/.config/restic/password"
+[ -e "$VAULT_DIR/.stfolder" ] || { echo "$(date) vault not available at $VAULT_DIR, skipping"; exit 1; }
+echo "== $(date)"
+paths=("$VAULT_DIR")
+for p in "$HOME/.config/vault-agent" "$HOME/.local/state/vault-agent" "$HOME/.config/vault-hub"; do
+  [ -e "$p" ] && paths+=("$p")
+done
+# API keys stay out of backups
+restic backup -q --tag vault --exclude "$HOME/.config/vault-agent/secrets.env" "${paths[@]}"
+restic forget -q --tag vault --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+if [ "$(date +%u)" = 7 ]; then restic check -q; fi

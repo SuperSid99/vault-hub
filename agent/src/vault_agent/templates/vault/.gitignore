@@ -1,0 +1,13 @@
+# Obsidian per-device UI state
+.obsidian/workspace*.json
+# Obsidian trash
+.trash/
+# Syncthing internals
+.stversions/
+.stfolder
+.stignore
+*.sync-conflict-*
+# OS junk
+.DS_Store
+._*
+Thumbs.db

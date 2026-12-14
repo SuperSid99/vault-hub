@@ -1,0 +1,9 @@
+/* Reserved style for content written by the vault agent. Nothing else in the vault should use these callouts. */
+.callout[data-callout="agent"] {
+  --callout-color: 124, 92, 255;
+  --callout-icon: lucide-bot;
+}
+.callout[data-callout="agent-suggestion"] {
+  --callout-color: 230, 150, 30;
+  --callout-icon: lucide-lightbulb;
+}

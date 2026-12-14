@@ -1,0 +1,12 @@
+#!/bin/bash
+# Commit the vault when something changed, then push if it has a remote. Run hourly by cron.
+set -euo pipefail
+# shellcheck disable=SC1091
+. "$HOME/.config/vault-hub/hub.env"
+[ -e "$VAULT_DIR/.stfolder" ] || { echo "$(date) vault not available at $VAULT_DIR"; exit 1; }
+cd "$VAULT_DIR"
+git add -A
+git diff --cached --quiet || git commit -qm "Auto-commit $(date '+%Y-%m-%d %H:%M')"
+if git remote get-url origin >/dev/null 2>&1; then
+  git push -q origin HEAD
+fi
