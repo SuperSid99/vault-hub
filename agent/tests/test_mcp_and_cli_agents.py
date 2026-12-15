@@ -70,7 +70,8 @@ from mcp.client.stdio import stdio_client
 argv = sys.argv[1:]
 task = sys.stdin.read()
 open({log!r}, "w").write(json.dumps({{"argv": argv, "task": task}}))
-cfg = json.load(open(argv[argv.index("--mcp-config") + 1]))["mcpServers"]["vault"]
+raw = argv[argv.index("--mcp-config") + 1]
+cfg = (json.loads(raw) if raw.lstrip().startswith("{{") else json.load(open(raw)))["mcpServers"]["vault"]
 
 async def main():
     p = StdioServerParameters(command=cfg["command"], args=cfg["args"], env=cfg["env"])
@@ -152,12 +153,24 @@ open({log!r}, "w").write(json.dumps({{"argv": argv, "prompt": prompt, "cwd": os.
 MODE = {mode!r}
 
 async def use_vault(spec):
+    async def work(s):
+        await s.initialize()
+        r = await s.call_tool("add_agent_block", {{"path": "n.md", "kind": "answer", "title": "Hi",
+                                                   "body": "hello", "after_text": "@agent hi"}})
+        if r.is_error:
+            raise SystemExit("tool failed: " + r.content[0].text)
+    url = spec.get("url") or spec.get("httpUrl")
+    if url:                                    # the vault service, with this run's token
+        from mcp.client.streamable_http import streamable_http_client, create_mcp_http_client
+        async with create_mcp_http_client(headers=spec["headers"]) as http:
+            async with streamable_http_client(url, http_client=http) as (r, w, *_):
+                async with ClientSession(r, w) as s:
+                    await work(s)
+        return
     p = StdioServerParameters(command=spec["command"], args=spec["args"], env=spec["env"])
     async with stdio_client(p) as (r, w):
         async with ClientSession(r, w) as s:
-            await s.initialize()
-            await s.call_tool("add_agent_block", {{"path": "n.md", "kind": "answer", "title": "Hi",
-                                                   "body": "hello", "after_text": "@agent hi"}})
+            await work(s)
 '''
 
 FAKE_CODEX = FAKE_HEADER + r'''
@@ -169,7 +182,10 @@ for i, a in enumerate(argv):
 if MODE == "limit":
     print(json.dumps({{"type": "turn.failed", "error": {{"message": "You've hit your usage limit. Try again later."}}}}))
     sys.exit(1)
-if "mcp_servers.vault.command" in over:
+if "mcp_servers.vault.url" in over:
+    tok = os.environ[over["mcp_servers.vault.bearer_token_env_var"]]
+    asyncio.run(use_vault({{"url": over["mcp_servers.vault.url"], "headers": {{"Authorization": "Bearer " + tok}}}}))
+elif "mcp_servers.vault.command" in over:
     asyncio.run(use_vault({{"command": over["mcp_servers.vault.command"], "args": over["mcp_servers.vault.args"],
                            "env": over["mcp_servers.vault.env"]}}))
 open(argv[argv.index("-o") + 1], "w").write("Answered the request.")
@@ -189,6 +205,14 @@ if "vault" in settings.get("mcpServers", {{}}):
 print("Loaded cached credentials.")
 print(json.dumps({{"response": "Answered the request.",
                   "stats": {{"models": {{"gemini-x": {{"tokens": {{"prompt": 21, "candidates": 6, "total": 27}}}}}}}}}}))
+'''
+
+FAKE_CLAUDE_ANY = FAKE_HEADER + r'''
+raw = argv[argv.index("--mcp-config") + 1]
+spec = json.loads(raw)["mcpServers"]["vault"]
+asyncio.run(use_vault(spec))
+print(json.dumps({{"result": "Answered the request.", "is_error": False,
+                  "usage": {{"input_tokens": 3, "output_tokens": 2}}}}))
 '''
 
 

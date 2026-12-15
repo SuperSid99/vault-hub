@@ -217,7 +217,7 @@ def triage(cfg: dict, chain: list[str], request: str, context: str) -> tuple[str
     prompt = TRIAGE_PROMPT.format(context=context, request=request)
     out = ""
     for name in tiered:
-        pcfg = cfg["providers"][name]
+        pcfg = {**cfg["providers"][name], "isolation": cfg.get("isolation") or {}}
         out = backends.ask(pcfg, tier_settings(pcfg, "small").get("model"), prompt, STATE_DIR)
         if out.strip():
             break
@@ -246,7 +246,7 @@ def execute(cfg: dict, provider: str | None, trigger: str, task: str, vault: Vau
         pcfg = cfg["providers"][pname]
         t, w = tier, why
         while True:
-            run_cfg = {**pcfg, **tier_settings(pcfg, t)}
+            run_cfg = {**pcfg, **tier_settings(pcfg, t), "isolation": cfg.get("isolation") or {}}
             label = run_cfg.get("model") or pcfg.get("type", "?")
             print(f"[{stamp()}] {trigger} via {pname}/{label} ({t or 'fixed'}: {w or '-'})")
             t0 = time.time()
@@ -498,6 +498,20 @@ def run_routine(cfg: dict, provider: str | None, name: str, force: bool = False)
         save_json("routines.json", state)
 
 
+def service_state(iso: dict) -> str:
+    """Is the vault MCP service answering? (It refuses requests without a run token, so 401 means up.)"""
+    import urllib.error
+    import urllib.request
+    url = iso.get("url", "http://127.0.0.1:8765/mcp")
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, method="POST", data=b"{}"), timeout=3)
+    except urllib.error.HTTPError as e:
+        return f"up at {url}" if e.code == 401 else f"answering with HTTP {e.code} at {url}"
+    except OSError as e:
+        return f"NOT REACHABLE at {url} ({e})"
+    return f"up at {url}, but not asking for a token (is it the vault service?)"
+
+
 # --------------------------------------------------------------------------- CLI
 
 def main(argv=None):
@@ -527,6 +541,9 @@ def main(argv=None):
     if args.cmd == "status":
         pending, settling = find_requests(Vault(root, STATE_DIR))
         print(f"vault: {root}")
+        iso = cfg.get("isolation") or {}
+        if iso.get("user"):
+            print(f"isolation: CLI agents run as {iso['user']}; vault service {service_state(iso)}")
         cool = load_json(COOLDOWN_FILE)
         for n in [args.provider or cfg["agent"]["provider"], *cfg["agent"].get("fallback", [])]:
             pc = cfg["providers"].get(n, {})

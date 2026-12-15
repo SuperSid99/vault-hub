@@ -61,7 +61,7 @@ else as each CLI allows:
 |---|---|---|
 | Claude Code | all switched off (`--tools ""`) | Only the vault tools exist in the session. |
 | Gemini CLI | denied by a policy file that allows only the vault server's tools | Passed as an admin policy, so it outranks your own Gemini settings. |
-| Codex CLI | its shell stays, inside Codex's **read-only sandbox** | Commands it runs can read files but can't write anything or use the network, so changes to the vault still only happen through the vault tools. They can read other files your user can read; running agents as a separate user is on the roadmap. |
+| Codex CLI | its shell stays, inside Codex's **read-only sandbox** | Commands it runs can read files but can't write anything or use the network, so changes to the vault still only happen through the vault tools. Run it isolated (below) so it can't read your other files either. |
 
 The CLIs run in an empty working folder with your own CLI settings ignored where the CLI allows it, and API
 keys in the environment are hidden from them so they always use your plan's sign-in. Set `keep_api_keys = true`
@@ -69,6 +69,39 @@ on a provider to let it use a key instead.
 
 Local models must support tool calling. Small ones (3–8B) handle simple requests but struggle with the daily
 routine; when a small model writes a tool call as text instead of calling it, vault-agent runs it anyway.
+
+### Running the CLIs as a separate user (isolation)
+
+On a hub, the CLIs can run as their own low-permission user instead of as you:
+
+```
+sudo hub/isolate.sh $USER            # creates vault-runner; lets only you start programs as it
+hub/mcp-service.sh                   # starts the vault MCP service and adds [isolation] to config.toml
+hub/runner-cli.sh install claude     # install a CLI for vault-runner (claude, codex or gemini) ...
+hub/runner-cli.sh login claude       # ... and sign it in
+hub/runner-cli.sh check              # what's installed and signed in
+```
+
+How it works:
+
+- **`vault-runner`** has no password and can't log in. It can read the vault but not change it, and it can't
+  read your home folder (API keys, agent config, SSH keys, the backup password).
+- **The vault MCP service** runs as you, listens only on `127.0.0.1`, and is the only thing that writes to the
+  vault, through the same guarded tools.
+- **Run tokens:** for every run, vault-agent makes a fresh random token that carries that run's rules
+  (normal, or carrying out a suggestion you approved) and collects what it did. The service refuses any
+  request without a live token, and the token is deleted when the run ends.
+- **The CLI** is started with `sudo -n -u vault-runner` and an empty environment, in a working folder in
+  `vault-runner`'s home. It gets only the service's address and the token.
+
+`vault-agent status` shows whether isolation is on and the service is up. `hub/mcp-service.sh --off` turns it
+off again.
+
+```toml
+[isolation]
+user = "vault-runner"
+url = "http://127.0.0.1:8765/mcp"
+```
 
 ### Model sizes
 

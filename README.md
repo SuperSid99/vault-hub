@@ -13,7 +13,7 @@ The agent is built to be trusted in your notes:
 |---|---|
 | **Everything it does is marked** | Its writing is in purple `> [!agent]` callouts; notes it touched get an `agent_edited` property; its own notes live in `Agent/`. |
 | **It asks before anything structural** | Moving, renaming, merging, trashing or rewriting your notes are *suggestions* you approve with a tick box. |
-| **Rules enforced in code, not just the prompt** | It can only act through a small set of vault tools that refuse big deletions, edits outside the vault, hidden folders (`.obsidian`, `.git`, …) and new notes outside `Agent/`. Claude Code and Gemini CLI get no shell, file or web tools at all; Codex's shell runs read-only with no network. |
+| **Rules enforced in code, not just the prompt** | It can only act through a small set of vault tools that refuse big deletions, edits outside the vault, hidden folders (`.obsidian`, `.git`, …) and new notes outside `Agent/`. Claude Code and Gemini CLI get no shell, file or web tools at all; Codex's shell runs read-only with no network. On a hub they can also run as a separate user that can't write the vault or read your files. |
 | **Every run is a git commit** | Review or undo anything with git; `Agent/Activity.md` logs each run, the model used and why. |
 | **It picks the right model** | Quick jobs go to a small model, hard ones to a large one; you can choose per request (`@agent large: …`). |
 
@@ -47,6 +47,10 @@ hub/git.sh git@github.com:you/your-vault.git      # hourly commits; the remote i
 hub/backup.sh                                     # nightly encrypted backups
 hub/agent.sh                                      # the vault agent (see below for providers)
 hub/cron.sh                                       # schedules all of the above
+
+# optional, recommended: run the agent CLIs as a separate user that can't write the vault or read your files
+sudo hub/isolate.sh $USER && hub/mcp-service.sh
+hub/runner-cli.sh install claude && hub/runner-cli.sh login claude
 ```
 
 Every script is safe to re-run. None of them formats a drive or deletes your files; anything that needs a
@@ -69,7 +73,8 @@ See [docs/agent.md](docs/agent.md) for providers, model routing, skills and rout
 ## Repository layout
 
 ```
-hub/            setup scripts for the hub (system, storage, Syncthing, Tailscale, git, backup, agent, cron)
+hub/            setup scripts for the hub (system, storage, Syncthing, Tailscale, git, backup, agent, cron,
+                isolation: isolate, mcp-service, runner-cli)
 hub/bin/        the hourly-commit and backup jobs
 agent/          vault-agent, a Python package (tools, model backends, MCP server, CLI) with its tests
 agent/src/vault_agent/templates/   what `vault-agent init` puts in a vault, and the starter config
@@ -78,8 +83,7 @@ docs/           device setup and agent guide
 
 ## Roadmap
 
-- The vault tools as a standalone MCP service, with agents running as a separate user that can't write the
-  vault directly, and optional access from Claude Desktop, Cursor and others over Tailscale.
+- Access to the vault tools from Claude Desktop, Cursor and others over Tailscale.
 - `install.sh` that asks a few questions and runs the setup for you; `uninstall.sh`; a Docker image.
 
 ## License

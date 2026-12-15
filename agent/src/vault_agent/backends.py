@@ -209,12 +209,13 @@ def ask(cfg: dict, model: str | None, prompt: str, state_dir: Path | None = None
     from . import cli_agents
     kind = cfg.get("type", "anthropic")
     try:
+        sd = state_dir or Path.home() / ".cache/vault-agent"
         if kind == "claude-code":
-            return cli_agents.ask_claude_code(cfg, model, prompt)
+            return cli_agents.ask_claude_code(cfg, model, prompt, sd)
         if kind == "codex":
-            return cli_agents.ask_codex(cfg, model, prompt)
+            return cli_agents.ask_codex(cfg, model, prompt, sd)
         if kind == "gemini-cli":
-            return cli_agents.ask_gemini(cfg, model, prompt, state_dir or Path.home() / ".cache/vault-agent")
+            return cli_agents.ask_gemini(cfg, model, prompt, sd)
         if kind == "anthropic":
             import anthropic
             extra = {"output_config": {"effort": "low"}}
