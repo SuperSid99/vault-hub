@@ -42,7 +42,7 @@ set_env MCP_ALLOW_HOSTS "$DNS"
 set_env MCP_REMOTE_PORT "$HPORT"
 load_env
 if grep -q '^\[isolation\]' "$CFG"; then
-  "$HUB_DIR/mcp-service.sh" "$(sed -n 's/^user *= *"\(.*\)"/\1/p' "$CFG" | head -1)" "$MCP_PORT" | sed -n '1,4p'
+  "$HUB_DIR/mcp-service.sh" "$(sed -n 's/^user *= *"\(.*\)"/\1/p' "$CFG" | head -1)" "${MCP_PORT:-8765}" | sed -n '1,4p'
 else
   "$HUB_DIR/mcp-service.sh" --service-only "${MCP_PORT:-8765}"
 fi
