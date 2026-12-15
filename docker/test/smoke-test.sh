@@ -4,7 +4,18 @@ set -euo pipefail
 IMG="${1:-vault-hub:test}"; C=vault-hub-smoke
 cd "$(dirname "$0")"
 pass() { printf 'ok    %s\n' "$*"; }
-fail() { printf 'FAIL  %s\n' "$*"; docker logs "$C" 2>&1 | tail -40; docker exec "$C" sh -c 'tail -20 ~/.cache/vault-hub/*.log' || true; exit 1; }
+fail() {
+  printf 'FAIL  %s\n' "$*"
+  local logs
+  logs="$( { docker logs "$C" 2>&1 | tail -40; docker exec "$C" sh -c 'tail -n 20 ~/.cache/vault-hub/*.log' 2>&1; } | tail -80)"
+  printf '%s\n' "$logs"
+  # in GitHub Actions, also as an annotation on the run
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    logs="${logs//'%'/'%25'}"; logs="${logs//$'\n'/'%0A'}"
+    printf '::error title=smoke test: %s::%s\n' "$*" "$logs"
+  fi
+  exit 1
+}
 x() { docker exec "$C" "$@"; }
 docker rm -f "$C" >/dev/null 2>&1 || true
 trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
