@@ -50,6 +50,9 @@ an existing setup: a mounted vault, a Syncthing folder, a git remote, backups, a
 hand-made cron jobs (it asks before replacing those). It never formats a drive or deletes your files.
 `./uninstall.sh` takes the services and jobs off again and leaves your vault, history and backups alone.
 
+To update later: `cd vault-hub && git pull && ./install.sh`. It keeps your answers and settings, installs the
+new code and restarts the services.
+
 <details><summary>The steps it runs, if you'd rather run them yourself</summary>
 
 ```bash

@@ -13,6 +13,8 @@ say "Installing vault-agent"
 [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
 "$VENV/bin/pip" install -q --upgrade pip
 "$VENV/bin/pip" install -q --upgrade "$REPO_DIR/agent[all]"
+# the version number doesn't change with every commit: make sure this checkout's code is what's installed
+"$VENV/bin/pip" install -q --force-reinstall --no-deps "$REPO_DIR/agent"
 mkdir -p ~/.local/bin
 ln -sf "$VENV/bin/vault-agent" ~/.local/bin/vault-agent
 

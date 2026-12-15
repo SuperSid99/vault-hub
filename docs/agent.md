@@ -4,7 +4,7 @@ A personal assistant for an Obsidian vault. It runs on an always-on machine, fro
 
 | Command | When | What |
 |---|---|---|
-| `vault-agent poll` | every 2 minutes | Handles new `@agent` requests (once a note has been still for a minute) and suggestions you approved. Costs nothing when there's nothing to do. |
+| `vault-agent poll` | every 2 minutes | Handles new `@agent` requests (once a note has been still for a minute; notes in `Agent/`, the agent's own folder, are never read as requests) and suggestions you approved. Costs nothing when there's nothing to do. |
 | `vault-agent daily` | every morning | Runs `Agent/Routines/Daily.md` on the notes that changed since the last run; skipped if nothing changed. |
 | `vault-agent routine NAME [--force]` | when you like | Runs any routine in `Agent/Routines/`. |
 | `vault-agent ask "…"` | from a terminal | One-off request. |
