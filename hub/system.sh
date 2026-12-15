@@ -14,6 +14,10 @@ apt-get update -qq
 apt-get install -y -qq curl ca-certificates gnupg git restic python3-venv exfatprogs >/dev/null
 
 say "Syncthing (official repository, stable)"
+if have syncthing && ! grep -qs "apt.syncthing.net" /etc/apt/sources.list.d/*.list; then
+  # don't switch an existing Syncthing to another source (and possibly another major version) behind your back
+  info "already installed from elsewhere, keeping it: $(syncthing --version | head -1)"
+else
 mkdir -p /etc/apt/keyrings
 curl -fsSL -o /etc/apt/keyrings/syncthing-archive-keyring.gpg https://syncthing.net/release-key.gpg
 echo "deb [signed-by=/etc/apt/keyrings/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable-v2" \
@@ -22,6 +26,7 @@ printf 'Package: *\nPin: origin apt.syncthing.net\nPin-Priority: 990\n' > /etc/a
 apt-get update -qq
 apt-get install -y -qq syncthing >/dev/null
 info "$(syncthing --version | head -1)"
+fi
 
 say "Lingering for $U (user services start at boot)"
 loginctl enable-linger "$U"

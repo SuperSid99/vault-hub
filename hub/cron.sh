@@ -27,6 +27,20 @@ fi
 
 current="$(crontab -l 2>/dev/null || true)"
 kept="$(printf '%s\n' "$current" | sed '/^# >>> vault-hub/,/^# <<< vault-hub/d')"
+# jobs from an earlier, hand-made setup would run twice next to the new ones
+legacy="$(printf '%s\n' "$kept" | grep -E '^[^#].*(vault-agent|vault-autocommit|vault-backup)' || true)"
+if [ -n "$legacy" ] && [ "${1:-}" != "--remove" ]; then
+  warn "these jobs from an earlier setup do the same work as the new ones:"
+  printf '%s\n' "$legacy" | sed 's/^/     /' >&2
+  if [ "${VAULT_HUB_REPLACE_OLD_JOBS:-}" = yes ] || confirm "Replace them with the new jobs?"; then
+    mkdir -p "$HOME/.config/vault-hub"
+    printf '%s\n' "$current" > "$HOME/.config/vault-hub/crontab.bak.$(date +%Y%m%d-%H%M%S)"
+    kept="$(printf '%s\n' "$kept" | grep -vxF -f <(printf '%s\n' "$legacy") || true)"
+    info "old jobs taken out (your previous crontab is saved in ~/.config/vault-hub/)"
+  else
+    warn "keeping them: the work will be done twice until you remove them (crontab -e)"
+  fi
+fi
 {
   printf '%s\n' "$kept" | sed '/^$/N;/^\n$/D'
   if [ -n "$block" ]; then

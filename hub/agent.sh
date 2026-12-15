@@ -18,6 +18,13 @@ ln -sf "$VENV/bin/vault-agent" ~/.local/bin/vault-agent
 
 say "Setting up the vault and config"
 "$VENV/bin/vault-agent" init --vault "$VAULT_DIR" --provider "$PROVIDER"
+CFG="${VAULT_AGENT_CONFIG:-$HOME/.config/vault-agent}/config.toml"
+if [ -e "$VAULT_DIR/.stfolder" ] && ! grep -q '^require_marker' "$CFG"; then
+  # don't run against an empty mount point if the vault's drive isn't mounted
+  cp "$CFG" "$CFG.bak.$(date +%Y%m%d-%H%M%S)"
+  sed -i '0,/^\[agent\]$/s//[agent]\nrequire_marker = ".stfolder"   # refuse to run if the vault isn'"'"'t mounted/' "$CFG"
+  info "config: added require_marker (your previous config is saved next to it)"
+fi
 
 if [ "$PROVIDER" = claude-login ] && ! have claude && [ ! -x "$HOME/.local/bin/claude" ]; then
   warn "Claude Code isn't installed. Install it (https://claude.com/claude-code), then run \`claude\` once to sign in."

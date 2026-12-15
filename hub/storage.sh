@@ -4,7 +4,8 @@
 #   sudo hub/storage.sh USER folder PATH
 #       a plain folder, e.g. /home/USER/vaults/main
 #   sudo hub/storage.sh USER drive UUID [SIZE_GB]
-#       an existing USB drive, kept as it is and mounted at /mnt/hub-drive. If the drive is exFAT/FAT/NTFS
+#       an existing USB drive, kept as it is and mounted at /mnt/hub-drive (or where /etc/fstab already
+#       mounts it). If the drive is exFAT/FAT/NTFS
 #       (which can't hold Linux permissions or git reliably), the vault goes in an ext4 image file on the
 #       drive, mounted at /mnt/vault; your other files on the drive are untouched. On ext4 drives the vault
 #       is a plain folder on the drive.
@@ -38,37 +39,51 @@ drive)
   [ -n "$DEV" ] || die "no drive with UUID $UUID (see lsblk -f)"
   FS="$(blkid -s TYPE -o value "$DEV")"
   say "Drive $DEV ($FS), kept as it is"
-  mkdir -p /mnt/hub-drive
-  case "$FS" in
-    exfat|vfat|ntfs|ntfs3)
-      add_fstab "UUID=$UUID" "UUID=$UUID  /mnt/hub-drive  $FS  defaults,nofail,uid=$UID_N,gid=$GID_N,umask=022,x-systemd.device-timeout=10s  0  2" ;;
-    ext4|ext3|xfs|btrfs)
-      add_fstab "UUID=$UUID" "UUID=$UUID  /mnt/hub-drive  $FS  defaults,nofail,noatime,x-systemd.device-timeout=10s  0  2" ;;
-    *) die "unsupported filesystem $FS" ;;
-  esac
+  # if /etc/fstab already mounts this drive somewhere, keep using that place
+  MP="$(awk -v u="UUID=$UUID" '$1 == u { print $2; exit }' /etc/fstab)"
+  if [ -n "$MP" ]; then
+    info "already in /etc/fstab, mounted at $MP"
+  else
+    MP=/mnt/hub-drive
+    case "$FS" in
+      exfat|vfat|ntfs|ntfs3)
+        add_fstab "UUID=$UUID" "UUID=$UUID  $MP  $FS  defaults,nofail,uid=$UID_N,gid=$GID_N,umask=022,x-systemd.device-timeout=10s  0  2" ;;
+      ext4|ext3|xfs|btrfs)
+        add_fstab "UUID=$UUID" "UUID=$UUID  $MP  $FS  defaults,nofail,noatime,x-systemd.device-timeout=10s  0  2" ;;
+      *) die "unsupported filesystem $FS" ;;
+    esac
+  fi
+  mkdir -p "$MP"
   systemctl daemon-reload
-  findmnt /mnt/hub-drive >/dev/null || mount /mnt/hub-drive
+  findmnt "$MP" >/dev/null || mount "$MP"
 
   case "$FS" in
   exfat|vfat|ntfs|ntfs3)
-    IMG=/mnt/hub-drive/obsidian-vault.ext4.img
-    if [ -e "$IMG" ]; then
-      info "$IMG exists, using it as it is"
+    # an existing vault image on this drive (from an earlier setup) is used as it is
+    IMG="$(awk -v mp="$MP/" 'index($1, mp) == 1 && $1 ~ /\.img$/ && $4 ~ /loop/ { print $1; exit }' /etc/fstab)"
+    VMP="$(awk -v img="$IMG" '$1 == img { print $2; exit }' /etc/fstab)"
+    if [ -n "$IMG" ] && [ -e "$IMG" ]; then
+      info "vault image $IMG already set up, mounted at $VMP"
     else
-      AVAIL="$(df --output=avail -B1G /mnt/hub-drive | tail -1 | tr -d ' ')"
-      [ "$AVAIL" -gt $((SIZE + 5)) ] || die "only ${AVAIL} GB free on the drive; need $((SIZE + 5))"
-      say "Creating a ${SIZE} GB vault image on the drive (your files are not touched)"
-      fallocate -l "${SIZE}G" "$IMG" 2>/dev/null || dd if=/dev/zero of="$IMG" bs=4M count=$((SIZE * 256)) status=progress
-      mkfs.ext4 -q -F -L obsidian-vault "$IMG"
+      IMG="$MP/obsidian-vault.ext4.img"; VMP=/mnt/vault
+      if [ -e "$IMG" ]; then
+        info "$IMG exists, using it as it is"
+      else
+        AVAIL="$(df --output=avail -B1G "$MP" | tail -1 | tr -d ' ')"
+        [ "$AVAIL" -gt $((SIZE + 5)) ] || die "only ${AVAIL} GB free on the drive; need $((SIZE + 5))"
+        say "Creating a ${SIZE} GB vault image on the drive (your files are not touched)"
+        fallocate -l "${SIZE}G" "$IMG" 2>/dev/null || dd if=/dev/zero of="$IMG" bs=4M count=$((SIZE * 256)) status=progress
+        mkfs.ext4 -q -F -L obsidian-vault "$IMG"
+      fi
+      add_fstab "$IMG" "$IMG  $VMP  ext4  loop,noatime,nofail,x-systemd.requires-mounts-for=$MP  0  0"
     fi
-    mkdir -p /mnt/vault
-    add_fstab "$IMG" "$IMG  /mnt/vault  ext4  loop,noatime,nofail,x-systemd.requires-mounts-for=/mnt/hub-drive  0  0"
+    mkdir -p "$VMP"
     systemctl daemon-reload
-    findmnt /mnt/vault >/dev/null || mount /mnt/vault
-    VAULT=/mnt/vault/main
+    findmnt "$VMP" >/dev/null || mount "$VMP"
+    VAULT="$VMP/main"
     ;;
   *)
-    VAULT=/mnt/hub-drive/vaults/main ;;
+    VAULT="$MP/vaults/main" ;;
   esac
   mkdir -p "$VAULT"
   chown "$U:$G" "$VAULT" "$(dirname "$VAULT")"

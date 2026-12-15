@@ -33,11 +33,26 @@ The agent is built to be trusted in your notes:
 ## Set up a hub
 
 You need a Raspberry Pi 4/5 (or any machine running Raspberry Pi OS, Debian or Ubuntu) and SSH access to it.
-An interactive `install.sh` that runs these steps for you is on the way; for now run them in order:
 
 ```bash
 git clone https://github.com/SuperSid99/vault-hub && cd vault-hub
+./install.sh
+```
 
+It asks where the vault should live (a folder, or an existing USB drive whose files are kept), whether to use
+Tailscale, an optional private repo for the history, and which model provider the agent uses. Then it sets up
+Syncthing, git history, nightly backups, the agent and its schedule, and, for the CLI providers, runs them as a
+separate user. It asks for your sudo password for the system steps, and ends with what's left for you to do
+(connect your devices: see [docs/devices.md](docs/devices.md); sign the agent in).
+
+`./install.sh --help` lists options for running it without questions. It's safe to re-run, and it takes over
+an existing setup: a mounted vault, a Syncthing folder, a git remote, backups, an agent config, and even old
+hand-made cron jobs (it asks before replacing those). It never formats a drive or deletes your files.
+`./uninstall.sh` takes the services and jobs off again and leaves your vault, history and backups alone.
+
+<details><summary>The steps it runs, if you'd rather run them yourself</summary>
+
+```bash
 sudo hub/system.sh $USER --tailscale              # Syncthing, restic, git, Tailscale (drop --tailscale to skip it)
 sudo hub/storage.sh $USER folder ~/vaults/main    # where the vault lives; or, on a USB drive:
 #   sudo hub/storage.sh $USER drive <UUID>        #   keeps the drive's files; see `lsblk -f` for the UUID
@@ -46,15 +61,12 @@ hub/tailscale.sh                                  # optional: Syncthing's web GU
 hub/git.sh git@github.com:you/your-vault.git      # hourly commits; the remote is optional
 hub/backup.sh                                     # nightly encrypted backups
 hub/agent.sh                                      # the vault agent (see below for providers)
-hub/cron.sh                                       # schedules all of the above
-
-# optional, recommended: run the agent CLIs as a separate user that can't write the vault or read your files
-sudo hub/isolate.sh $USER && hub/mcp-service.sh
+sudo hub/isolate.sh $USER && hub/mcp-service.sh   # optional: agent CLIs as a separate user
 hub/runner-cli.sh install claude && hub/runner-cli.sh login claude
+hub/cron.sh                                       # schedules all of the above
 ```
 
-Every script is safe to re-run. None of them formats a drive or deletes your files; anything that needs a
-password or a sign-in stops and asks you. Then connect your devices: see [docs/devices.md](docs/devices.md).
+</details>
 
 ## Just the agent
 
@@ -73,6 +85,7 @@ See [docs/agent.md](docs/agent.md) for providers, model routing, skills and rout
 ## Repository layout
 
 ```
+install.sh      the installer; uninstall.sh takes it off again
 hub/            setup scripts for the hub (system, storage, Syncthing, Tailscale, git, backup, agent, cron,
                 isolation: isolate, mcp-service, runner-cli)
 hub/bin/        the hourly-commit and backup jobs
@@ -84,7 +97,7 @@ docs/           device setup and agent guide
 ## Roadmap
 
 - Access to the vault tools from Claude Desktop, Cursor and others over Tailscale.
-- `install.sh` that asks a few questions and runs the setup for you; `uninstall.sh`; a Docker image.
+- A Docker image.
 
 ## License
 

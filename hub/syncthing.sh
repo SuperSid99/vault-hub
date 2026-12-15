@@ -24,9 +24,12 @@ else
   st -X POST "$API/rest/config/folders" -d "$(printf '{"id":"%s","label":"%s","path":"%s","type":"sendreceive","fsWatcherEnabled":true}' \
      "$FOLDER_ID" "Obsidian vault" "$VAULT_DIR")"
 fi
-# Keep old versions of changed and deleted files for a year (thinning out over time).
-st -X PATCH "$API/rest/config/folders/$FOLDER_ID" \
-   -d '{"versioning":{"type":"staggered","params":{"maxAge":"31536000","cleanInterval":"3600"},"cleanupIntervalS":3600}}'
+# Keep old versions of changed and deleted files for a year (thinning out over time), unless you chose otherwise.
+if st "$API/rest/config/folders/$FOLDER_ID" | grep -q '"versioning":{"type":""'; then
+  st -X PATCH "$API/rest/config/folders/$FOLDER_ID" \
+     -d '{"versioning":{"type":"staggered","params":{"maxAge":"31536000","cleanInterval":"3600"},"cleanupIntervalS":3600}}'
+  info "file versioning on: old versions kept for a year"
+fi
 
 IGN="$VAULT_DIR/.stignore"
 if [ ! -e "$IGN" ]; then

@@ -18,9 +18,25 @@ git config user.email >/dev/null || git config user.email "vault-hub@$(hostname)
 git add -A
 git diff --cached --quiet || git commit -qm "Initial commit"
 
+CURRENT="$(git remote get-url origin 2>/dev/null || true)"
+if [ -n "$CURRENT" ] && { [ -z "$REMOTE" ] || [ "$REMOTE" = "$CURRENT" ] || [[ "$CURRENT" == *"${REMOTE#git@github.com:}" ]]; }; then
+  # already has a remote (e.g. from an earlier setup): keep it, and its key, if it works
+  if GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15" git ls-remote -q origin >/dev/null 2>&1; then
+    say "Keeping the existing remote $CURRENT (it works)"
+    set_env GIT_REMOTE "$CURRENT"
+    REMOTE=""
+  else
+    warn "the existing remote $CURRENT doesn't answer; setting it up again"
+    REMOTE="${REMOTE:-$CURRENT}"
+  fi
+fi
+
 if [ -n "$REMOTE" ]; then
   set_env GIT_REMOTE "$REMOTE"
   KEYF="$HOME/.ssh/vault_deploy_key"
+  # an existing github-vault entry in ~/.ssh/config already names its key: keep using that one
+  OLDKEY="$(awk '/^Host github-vault$/ {h=1; next} /^Host / {h=0} h && $1 == "IdentityFile" {print $2; exit}' ~/.ssh/config 2>/dev/null || true)"
+  [ -n "$OLDKEY" ] && KEYF="${OLDKEY/#\~/$HOME}"
   if [[ "$REMOTE" == git@github.com:* ]]; then
     REPO_PATH="${REMOTE#git@github.com:}"
     mkdir -p ~/.ssh && chmod 700 ~/.ssh

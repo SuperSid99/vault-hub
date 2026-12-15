@@ -21,4 +21,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck -x -S warning hub/*.sh hub/lib.sh hub/bin/*
+      - run: shellcheck -x -S warning install.sh uninstall.sh hub/*.sh hub/lib.sh hub/bin/*
