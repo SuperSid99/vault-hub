@@ -46,6 +46,8 @@ if [ -n "$REMOTE" ]; then
       chmod 600 ~/.ssh/config
     fi
     REMOTE="git@github-vault:$REPO_PATH"
+    # trust GitHub's host key up front, so unattended pushes don't stop at the "are you sure" question
+    ssh-keygen -F github.com >/dev/null 2>&1 || ssh-keyscan -t ed25519 github.com 2>/dev/null >> ~/.ssh/known_hosts
   fi
   git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$REMOTE" || git remote add origin "$REMOTE"
   if ! git push -q -u origin main 2>/dev/null; then

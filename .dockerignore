@@ -1,0 +1,7 @@
+.git
+_import
+**/.venv
+**/__pycache__
+**/*.egg-info
+**/build
+**/.pytest_cache

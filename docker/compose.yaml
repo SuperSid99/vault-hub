@@ -1,0 +1,32 @@
+# vault-hub with Docker: docker compose -f docker/compose.yaml up -d   (see docker/README.md)
+services:
+  vault-hub:
+    image: ghcr.io/supersid99/vault-hub:latest
+    build: { context: .., dockerfile: docker/Dockerfile }
+    container_name: vault-hub
+    restart: unless-stopped
+    hostname: vault-hub
+    environment:
+      PROVIDER: claude-login            # or codex, gemini, claude (API key), ollama, openai, openrouter
+      AGENT_DAILY_TIME: "07:00"
+      TZ: Etc/UTC                       # your time zone, e.g. Europe/Berlin, for the daily run and backups
+      # GIT_REMOTE: git@github.com:you/your-vault.git   # push history to a private repo (prints a deploy key)
+      # START_EMPTY: "1"                # start with an empty vault instead of waiting for one from your devices
+      # SYNCTHING: "0"                  # you sync /vault yourself (e.g. your NAS already runs Syncthing)
+      # BACKUP: "0"                     # no restic backups in the container
+      # MCP_ALLOW_HOSTS: hub.your-tailnet.ts.net   # other apps reach the vault tools under this name
+      # MCP_REMOTE_URL: https://hub.your-tailnet.ts.net:8443/mcp
+    volumes:
+      - vault:/vault                    # or a folder: ./vault:/vault  (owned by uid 1000)
+      - hub:/home/hub                   # config, state, keys, the backup password, Syncthing's identity
+      - runner:/home/runner             # the agent CLIs and their sign-ins
+    ports:
+      - "127.0.0.1:8384:8384"           # Syncthing GUI, on this machine only
+      - "22000:22000/tcp"               # Syncthing sync
+      - "22000:22000/udp"
+      - "21027:21027/udp"               # Syncthing discovery on your network
+      - "127.0.0.1:8765:8765"           # vault MCP service, on this machine only (tokens required)
+volumes:
+  vault:
+  hub:
+  runner:

@@ -71,6 +71,22 @@ hub/cron.sh                                       # schedules all of the above
 
 </details>
 
+## Use the vault from other apps
+
+Claude Desktop, Claude Code or Cursor on your laptop can use the same guarded vault tools as the agent, from
+your own devices on your tailnet:
+
+```bash
+hub/remote-mcp.sh                                  # publishes the vault MCP service on https://<hub>:8443/mcp
+vault-agent client add laptop-claude               # a token per app; prints the setup for each app
+vault-agent client add phone --read-only           # read-only: list, read and search
+vault-agent client remove phone                    # take access away
+```
+
+## With Docker
+
+On a NAS or server with Docker, one container runs the whole hub: see [docker/README.md](docker/README.md).
+
 ## Just the agent
 
 Already syncing your vault some other way (Obsidian Sync, iCloud, Dropbox)? The agent works on any vault
@@ -94,13 +110,9 @@ hub/            setup scripts for the hub (system, storage, Syncthing, Tailscale
 hub/bin/        the hourly-commit and backup jobs
 agent/          vault-agent, a Python package (tools, model backends, MCP server, CLI) with its tests
 agent/src/vault_agent/templates/   what `vault-agent init` puts in a vault, and the starter config
+docker/         the Docker image, compose file and its smoke test
 docs/           device setup and agent guide
 ```
-
-## Roadmap
-
-- Access to the vault tools from Claude Desktop, Cursor and others over Tailscale.
-- A Docker image.
 
 ## License
 

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code in the container smoke test: answers "@agent hi" through the vault MCP service."""
+import asyncio
+import json
+import sys
+
+argv = sys.argv[1:]
+if argv[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "loginExpiresAt": "2099-01-01T00:00:00Z"}))
+    sys.exit(0)
+server = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["vault"]
+
+
+async def main():
+    from mcp import ClientSession
+    from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+    async with create_mcp_http_client(headers=server["headers"]) as http:
+        async with streamable_http_client(server["url"], http_client=http) as (r, w, *_):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                res = await s.call_tool("add_agent_block", {"path": "Hello.md", "kind": "answer", "title": "Hi",
+                                                            "body": "hello from the container", "after_text": "@agent hi"})
+                if res.is_error:
+                    sys.exit(res.content[0].text)
+                bad = await s.call_tool("read_note", {"path": "../home/hub/.config/vault-agent/secrets.env"})
+                assert bad.is_error, "path escape was allowed"
+
+asyncio.run(main())
+print(json.dumps({"result": "Answered.", "is_error": False, "usage": {"input_tokens": 1, "output_tokens": 1}}))

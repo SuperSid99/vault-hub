@@ -103,6 +103,16 @@ user = "vault-runner"
 url = "http://127.0.0.1:8765/mcp"
 ```
 
+### Other apps using the vault tools
+
+`hub/remote-mcp.sh` publishes the vault MCP service on your tailnet (never the internet) at
+`https://<hub>.<tailnet>.ts.net:8443/mcp`. Each app needs its own device token: `vault-agent client add NAME`
+prints it once, with the setup for Claude Code, Claude Desktop (through `mcp-remote`, needs Node.js) and Cursor.
+Apps get the same rules as the agent: no deletions, edits outside the vault refused, new notes only in `Agent/`,
+moves only through suggestions you approve. `--read-only` limits an app to listing, reading and searching.
+`vault-agent client list` shows when each was last used; every call is logged in `clients.log` in the agent's
+state folder; `vault-agent client remove NAME` stops a token working at once.
+
 ### Staying signed in
 
 A CLI's sign-in doesn't last forever (Claude Code's, about a month), and on a hub nobody sees it run out.
