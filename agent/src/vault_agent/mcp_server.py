@@ -9,6 +9,8 @@ Two ways to run it:
                     on 127.0.0.1 only. Agents running as a separate, low-permission user reach the vault only
                     through it. Every request must carry a live run token (`Authorization: Bearer ...`, see
                     runs.py); the token decides the run's rules and collects what it did.
+                    Other apps (Claude Desktop, Cursor, Claude Code on a laptop, ...) can use it too, each with
+                    its own device token (clients.py), when it's published on your tailnet (hub/remote-mcp.sh).
 """
 from __future__ import annotations
 
@@ -20,8 +22,9 @@ from pathlib import Path
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
-from . import runs
+from . import clients, runs
 from .tools import Vault, call_tool
 
 
@@ -53,7 +56,7 @@ class StdioBinding:
 
 
 class ServiceBinding:
-    """Many runs over HTTP, told apart by their run tokens."""
+    """Many runs over HTTP, told apart by their run tokens; and devices, by their device tokens."""
     apply_tools = True              # listed for everyone; only works in a run that has an approved suggestion
 
     def __init__(self, root: Path, state_dir: Path):
@@ -63,7 +66,7 @@ class ServiceBinding:
         token = bearer(ctx.headers if ctx else None)
         run = runs.lookup(self.state_dir, token)
         if run is None:
-            return "this run has ended or its token is not valid", True
+            return self.device_call(token, name, args)
         v = Vault(self.root, self.state_dir, mode=run["mode"], approved_paths=run["approved"])
         if name == "move_note" and v.mode != "apply":
             return "move_note only works while carrying out a suggestion the owner approved; use add_suggestion", True
@@ -71,6 +74,22 @@ class ServiceBinding:
         if not err:
             runs.record(self.state_dir, token, edited=v.edited, created=v.created, suggested=v.suggested,
                         blocks=v.blocks)
+        return out, err
+
+    def device_call(self, token: str | None, name: str, args: dict) -> tuple[str, bool]:
+        device = clients.lookup(self.state_dir, token)
+        if device is None:
+            return "this token is not valid (any more)", True
+        dname, scope = device
+        if not clients.allowed(scope, name):
+            if name == "move_note":
+                out = "moves and renames need the owner's approval: use add_suggestion"
+            else:
+                out = f"this device ({dname}) has read-only access to the vault"
+            clients.log(self.state_dir, dname, name, args, False)
+            return out, True
+        out, err = call_tool(Vault(self.root, self.state_dir), name, args)
+        clients.log(self.state_dir, dname, name, args, not err)
         return out, err
 
 
@@ -137,23 +156,40 @@ def build(binding) -> MCPServer:
 
 
 def require_token(app, state_dir: Path):
-    """ASGI wrapper: refuse any HTTP request that doesn't carry a live run token, before MCP sees it."""
+    """ASGI wrapper: refuse any HTTP request without a live run token or a device token, before MCP sees it."""
     async def guarded(scope, receive, send):
         if scope["type"] == "http":
             headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
-            if runs.lookup(state_dir, bearer(headers)) is None:
+            token = bearer(headers)
+            if runs.lookup(state_dir, token) is None and clients.lookup(state_dir, token) is None:
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"text/plain"), (b"www-authenticate", b"Bearer")]})
-                await send({"type": "http.response.body", "body": b"a live vault-agent run token is required\n"})
+                await send({"type": "http.response.body",
+                            "body": b"a vault-agent run token or device token is required\n"})
                 return
         await app(scope, receive, send)
     return guarded
 
 
-def service_app(root: Path, state_dir: Path):
+def security(allow_hosts=()) -> TransportSecuritySettings:
+    """Which Host names requests may use. Every request needs a token anyway; this also stops a web page from
+    reaching the service by DNS rebinding. "*" turns the Host check off (e.g. behind a proxy you control)."""
+    hosts = [h.strip() for h in allow_hosts if h.strip()]
+    if "*" in hosts:
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    names = ["127.0.0.1", "localhost", "[::1]", *hosts]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[x for n in names for x in (n, n + ":*")],
+        allowed_origins=[x for n in names for scheme in ("http", "https") for x in (f"{scheme}://{n}",
+                                                                                     f"{scheme}://{n}:*")])
+
+
+def service_app(root: Path, state_dir: Path, allow_hosts=()):
     runs.sweep(state_dir)
     server = build(ServiceBinding(root, state_dir))
-    return require_token(server.streamable_http_app(stateless_http=True, json_response=True), state_dir), server
+    app = server.streamable_http_app(stateless_http=True, json_response=True, transport_security=security(allow_hosts))
+    return require_token(app, state_dir), server
 
 
 def main(argv=None):
@@ -164,6 +200,8 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--vault", help="vault folder (default: from config.toml)")
     ap.add_argument("--state", help="state folder (default: the agent's)")
+    ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                    help="another host name clients may use, e.g. hub.example.ts.net (repeatable; * for any)")
     args = ap.parse_args(argv)
     if not args.http:
         build(StdioBinding()).run()
@@ -173,7 +211,7 @@ def main(argv=None):
     state = Path(args.state) if args.state else agent.STATE_DIR
     if not root.is_dir():
         sys.exit(f"vault {root} not found")
-    app, _ = service_app(root, state)
+    app, _ = service_app(root, state, args.allow_host)
     import uvicorn                       # the app's own lifespan starts and stops the MCP session manager
     print(f"vault MCP service for {root} on http://{args.host}:{args.port}/mcp", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

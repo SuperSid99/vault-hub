@@ -15,6 +15,10 @@ say "Scheduled jobs"
 "$HUB_DIR/cron.sh" --remove >/dev/null
 info "removed the vault-hub block from your crontab"
 
+if [ -n "${MCP_REMOTE_PORT:-}" ]; then
+  "$HUB_DIR/remote-mcp.sh" --off >/dev/null && info "stopped publishing the vault tools on your tailnet"
+fi
+
 say "Vault MCP service"
 if [ -f "$HOME/.config/systemd/user/vault-mcp.service" ]; then
   "$HUB_DIR/mcp-service.sh" --off >/dev/null

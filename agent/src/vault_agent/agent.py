@@ -514,6 +514,52 @@ def service_state(iso: dict) -> str:
 
 # --------------------------------------------------------------------------- CLI
 
+def client_command(cfg: dict, args):
+    from . import clients
+    if args.client_cmd == "list":
+        devices = clients.load(STATE_DIR)
+        if not devices:
+            print("no devices yet: vault-agent client add NAME")
+        for name, c in sorted(devices.items()):
+            used = dt.datetime.fromtimestamp(c["last_used"]).strftime("%Y-%m-%d %H:%M") if c.get("last_used") else "never"
+            print(f"{name}: {'read-write' if c['scope'] == 'write' else 'read-only'}, "
+                  f"added {dt.datetime.fromtimestamp(c['created']):%Y-%m-%d}, last used {used}")
+        print(f"what they did: {STATE_DIR / 'clients.log'}")
+        return
+    if args.client_cmd == "remove":
+        print(f"removed {args.name}: its token no longer works" if clients.remove(STATE_DIR, args.name)
+              else f"no device called {args.name}")
+        return
+    try:
+        token = clients.add(STATE_DIR, args.name, "read" if args.read_only else "write")
+    except ValueError as e:
+        sys.exit(str(e))
+    url = (cfg.get("remote") or {}).get("url") or (cfg.get("isolation") or {}).get("url") or "http://127.0.0.1:8765/mcp"
+    print(client_instructions(args.name, url, token, args.read_only))
+
+
+def client_instructions(name: str, url: str, token: str, read_only: bool) -> str:
+    desktop = {"mcpServers": {"vault": {"command": "npx", "args": ["-y", "mcp-remote", url, "--header",
+                                                                    "Authorization:${VAULT_AUTH}"],
+                                        "env": {"VAULT_AUTH": f"Bearer {token}"}}}}
+    cursor = {"mcpServers": {"vault": {"url": url, "headers": {"Authorization": f"Bearer {token}"}}}}
+    local = url.startswith(("http://127.0.0.1", "http://localhost"))
+    where = ("\n(That address only works on this machine. To reach it from your other devices, run "
+             "hub/remote-mcp.sh.)" if local else "")
+    can = "read" if read_only else "read and (carefully) edit"
+    return "\n".join([
+        f'Device "{name}" can now {can} the vault. Its token is shown only this once:',
+        "", f"    {token}", "",
+        f"Server: {url}{where}",
+        f"Remove its access any time: vault-agent client remove {name}", "",
+        "Claude Code:",
+        f'    claude mcp add --transport http vault {url} --header "Authorization: Bearer {token}"', "",
+        "Claude Desktop (Settings > Developer > Edit Config, merge into claude_desktop_config.json; needs Node.js):",
+        json.dumps(desktop, indent=2), "",
+        "Cursor (~/.cursor/mcp.json) and other apps that take a URL and headers:",
+        json.dumps(cursor, indent=2), ""])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vault-agent", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--provider", help="override the configured provider for this run")
@@ -523,6 +569,14 @@ def main(argv=None):
     sub.add_parser("poll")
     a = sub.add_parser("ask"); a.add_argument("text")
     sub.add_parser("status")
+    c = sub.add_parser("client", help="give other apps (Claude Desktop, Cursor, ...) access to the vault tools")
+    csub = c.add_subparsers(dest="client_cmd", required=True)
+    ca = csub.add_parser("add", help="make a token for a device and show how to set it up")
+    ca.add_argument("name", help="a short name for the device or app, e.g. laptop-claude")
+    ca.add_argument("--read-only", action="store_true", help="only list, read and search notes")
+    csub.add_parser("list")
+    cr = csub.add_parser("remove", help="take a device's access away")
+    cr.add_argument("name")
     i = sub.add_parser("init", help="set up a vault and a config file")
     i.add_argument("--vault", required=True, help="path to the Obsidian vault")
     i.add_argument("--provider", dest="init_provider", default="claude-login",
@@ -532,6 +586,9 @@ def main(argv=None):
         setup.init(Path(args.vault).expanduser(), CONFIG_DIR, args.init_provider)
         return
     cfg = load_config()
+    if args.cmd == "client":
+        client_command(cfg, args)
+        return
     root = Path(cfg["agent"]["vault"]).expanduser()
     marker = cfg["agent"].get("require_marker", "")
     if not root.is_dir() or (marker and not (root / marker).exists()):

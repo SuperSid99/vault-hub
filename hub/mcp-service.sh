@@ -3,6 +3,7 @@
 # the vault (run as your normal user, after sudo hub/isolate.sh). Listens on 127.0.0.1 only and accepts only
 # requests that carry a live run token. Then turns isolation on in the agent's config.
 #   hub/mcp-service.sh [RUNNER] [PORT]          defaults: vault-runner 8765
+#   hub/mcp-service.sh --service-only [PORT]    just the service (for hub/remote-mcp.sh), no isolation
 #   hub/mcp-service.sh --off                    stop the service and turn isolation off
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
@@ -27,11 +28,18 @@ EOF
   exit 0
 fi
 
-RUNNER="${1:-vault-runner}"; PORT="${2:-8765}"
+ONLY=0
+if [ "${1:-}" = "--service-only" ]; then ONLY=1; shift; PORT="${1:-${MCP_PORT:-8765}}"; RUNNER=""
+else RUNNER="${1:-vault-runner}"; PORT="${2:-${MCP_PORT:-8765}}"; fi
+set_env MCP_PORT "$PORT"
 vault_present || die "vault not found at '$VAULT_DIR'"
 [ -x "$VENV/bin/python" ] || die "vault-agent isn't installed: run hub/agent.sh first"
-id "$RUNNER" >/dev/null 2>&1 || die "no user $RUNNER: run sudo hub/isolate.sh $USER first"
-sudo -n -u "$RUNNER" true 2>/dev/null || die "can't start programs as $RUNNER without a password: run sudo hub/isolate.sh $USER"
+if [ "$ONLY" = 0 ]; then
+  id "$RUNNER" >/dev/null 2>&1 || die "no user $RUNNER: run sudo hub/isolate.sh $USER first"
+  sudo -n -u "$RUNNER" true 2>/dev/null || die "can't start programs as $RUNNER without a password: run sudo hub/isolate.sh $USER"
+fi
+ALLOW=""
+for h in ${MCP_ALLOW_HOSTS:-}; do ALLOW+=" --allow-host $h"; done
 
 say "vault-mcp service (127.0.0.1:$PORT)"
 mkdir -p "$(dirname "$UNIT")"
@@ -43,7 +51,7 @@ After=network.target
 [Service]
 # wait for the vault (it may be on a drive that mounts late)
 ExecStartPre=/bin/sh -c 'for i in \$(seq 90); do [ -e "$VAULT_DIR/.stfolder" ] && exit 0; sleep 2; done; exit 1'
-ExecStart=$VENV/bin/python -m vault_agent.mcp_server --http --host 127.0.0.1 --port $PORT --vault $VAULT_DIR
+ExecStart=$VENV/bin/python -m vault_agent.mcp_server --http --host 127.0.0.1 --port $PORT --vault $VAULT_DIR$ALLOW
 Restart=always
 RestartSec=10
 
@@ -59,7 +67,8 @@ for _ in $(seq 30); do
   sleep 1
 done
 [ "${code:-}" = 401 ] || die "the service didn't come up (journalctl --user -u vault-mcp)"
-info "up, and refusing requests without a run token"
+info "up, and refusing requests without a token"
+[ "$ONLY" = 1 ] && exit 0
 
 say "Turning isolation on in $CFG"
 [ -f "$CFG" ] || die "no $CFG: run hub/agent.sh first"
