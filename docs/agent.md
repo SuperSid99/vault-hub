@@ -103,6 +103,13 @@ user = "vault-runner"
 url = "http://127.0.0.1:8765/mcp"
 ```
 
+### Staying signed in
+
+A CLI's sign-in doesn't last forever (Claude Code's, about a month), and on a hub nobody sees it run out.
+`vault-agent status` shows when each Claude Code sign-in ends, and from a week before, the daily run adds a
+⚠️ line to `Agent/Activity.md`. To sign in again: `hub/runner-cli.sh login claude` (isolated) or
+`claude auth login` (as you). `hub/runner-cli.sh check` shows the same dates.
+
 ### Model sizes
 
 Every provider can offer three sizes: `small`, `medium` and `large` (the Claude names `haiku`, `sonnet` and

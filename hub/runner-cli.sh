@@ -49,7 +49,9 @@ check)
     if as_runner sh -c 'command -v "$0" >/dev/null' "$c" 2>/dev/null; then
       v="$(as_runner "$c" --version 2>/dev/null | head -1)"
       case "$c" in
-        claude) signed="$(as_runner sh -c 'test -s "$HOME/.claude/.credentials.json" || test -s "$HOME/.claude.json"' && echo yes || echo no)" ;;
+        claude) signed="$(as_runner claude auth status 2>/dev/null | python3 -c 'import json, sys
+d = json.load(sys.stdin)
+print(("yes, until " + str(d.get("loginExpiresAt") or "?")[:10]) if d.get("loggedIn") else "no")' 2>/dev/null || echo no)" ;;
         codex)  signed="$(as_runner sh -c 'test -s "$HOME/.codex/auth.json"' && echo yes || echo no)" ;;
         gemini) signed="$(as_runner sh -c 'test -s "$HOME/.gemini/oauth_creds.json"' && echo yes || echo no)" ;;
       esac

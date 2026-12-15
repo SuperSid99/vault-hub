@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-from . import backends, setup
+from . import backends, cli_agents, setup
 from .tools import AGENT_DIR, SUGGESTIONS_NOTE, Vault, is_agent_owned, now, stamp
 
 CONFIG_DIR = Path(os.environ.get("VAULT_AGENT_CONFIG", Path.home() / ".config/vault-agent"))
@@ -514,6 +514,45 @@ def service_state(iso: dict) -> str:
 
 # --------------------------------------------------------------------------- CLI
 
+SIGN_IN_WARN_DAYS = 7
+
+
+def sign_ins(cfg: dict, names) -> list[tuple[str, dict]]:
+    """(provider, sign-in) for the Claude Code providers among names, as far as they can be checked."""
+    out = []
+    for n in dict.fromkeys(names):
+        pcfg = cfg["providers"].get(n, {})
+        if pcfg.get("type") == "claude-code":
+            info = cli_agents.claude_sign_in({**pcfg, "isolation": cfg.get("isolation") or {}}, STATE_DIR)
+            if info:
+                out.append((n, info))
+    return out
+
+
+def sign_in_text(info: dict) -> tuple[str, bool]:
+    """A description, and whether it needs the owner's attention."""
+    if not info["signed_in"]:
+        return "NOT signed in", True
+    if not info["expires"]:
+        return "signed in", False
+    days = (info["expires"] - time.time()) / 86400
+    when = dt.datetime.fromtimestamp(info["expires"]).strftime("%Y-%m-%d")
+    if days < 0:
+        return f"sign-in ENDED on {when}", True
+    return f"signed in until {when} ({days:.0f} days)", days < SIGN_IN_WARN_DAYS
+
+
+def warn_sign_ins(cfg: dict, root: Path, provider: str | None):
+    """Unattended, a sign-in that runs out just stops the agent: say so in Activity.md while there's time."""
+    for n, info in sign_ins(cfg, [provider or cfg["agent"]["provider"], *cfg["agent"].get("fallback", [])]):
+        text, attention = sign_in_text(info)
+        if attention:
+            user = (cfg.get("isolation") or {}).get("user")
+            how = "hub/runner-cli.sh login claude (on the hub)" if user else "run `claude auth login` on the hub"
+            activity(root, f"⚠️ **{n}**: Claude Code is {text}. Sign in again: {how}")
+            print(f"warning: {n}: {text}")
+
+
 def client_command(cfg: dict, args):
     from . import clients
     if args.client_cmd == "list":
@@ -610,6 +649,9 @@ def main(argv=None):
             sizes = ", ".join(f"{t}={tier_settings(pc, t).get('model') or tier_settings(pc, t).get('effort')}"
                               for t in TIERS if tier_settings(pc, t))
             print(f"provider: {n} ({pc.get('type', '?')}{'; ' + sizes if sizes else ''}){note}")
+            for _, info in sign_ins(cfg, [n]):
+                text, attention = sign_in_text(info)
+                print(f"  {'!! ' if attention else ''}{text}")
         print(f"pending @agent requests: {sum(map(len, pending.values()))} in {len(pending)} notes; {settling} notes still being edited")
         for k, v in load_json("routines.json").items():
             print(f"routine {k}: last run {dt.datetime.fromtimestamp(v):%Y-%m-%d %H:%M}")
@@ -631,6 +673,7 @@ def main(argv=None):
     with run_lock(wait=True):
         if args.cmd == "daily":
             run_routine(cfg, args.provider, "Daily")
+            warn_sign_ins(cfg, root, args.provider)
         elif args.cmd == "routine":
             run_routine(cfg, args.provider, args.name, force=args.force)
         elif args.cmd == "ask":

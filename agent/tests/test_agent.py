@@ -263,3 +263,46 @@ def test_system_prompt_includes_the_vault_rules(env):
     env.fake.script = answer_requests
     agent.main(["poll"])
     assert "RULE: never use the word banana" in env.fake.calls[0]["system"]
+
+
+def fake_claude_auth(tmp_path, expires_in_days, logged_in=True):
+    import datetime as dt
+    exp = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=expires_in_days)).isoformat().replace("+00:00", "Z")
+    f = tmp_path / "claude-auth"
+    f.write_text("#!/bin/sh\n[ \"$1 $2\" = \"auth status\" ] || exit 3\n"
+                 f"echo '{{\"loggedIn\": {'true' if logged_in else 'false'}, \"loginExpiresAt\": \"{exp}\"}}'\n")
+    f.chmod(0o755)
+    return f
+
+
+def with_claude_provider(env, exe):
+    cfg = env.config / "config.toml"
+    cfg.write_text(cfg.read_text().replace('provider = "fake"', 'provider = "cc"', 1)
+                   + f'\n[providers.cc]\ntype = "claude-code"\ncommand = "{exe}"\n')
+
+
+def test_status_shows_when_the_claude_sign_in_ends(env, tmp_path, capsys):
+    with_claude_provider(env, fake_claude_auth(tmp_path, 27))
+    agent.main(["status"])
+    out = capsys.readouterr().out
+    assert "signed in until" in out and "(27 days)" in out and "!!" not in out
+
+
+def test_daily_warns_in_activity_when_the_sign_in_is_about_to_end(env, tmp_path):
+    with_claude_provider(env, fake_claude_auth(tmp_path, 3))
+    root = env.vault
+    agent.warn_sign_ins(agent.load_config(), root, None)
+    act = (root / "Agent/Activity.md").read_text()
+    assert "⚠️ **cc**: Claude Code is signed in until" in act and "Sign in again" in act
+
+
+def test_no_warning_with_plenty_of_time(env, tmp_path):
+    with_claude_provider(env, fake_claude_auth(tmp_path, 40))
+    agent.warn_sign_ins(agent.load_config(), env.vault, None)
+    assert not (env.vault / "Agent/Activity.md").exists()
+
+
+def test_signed_out_is_flagged(env, tmp_path, capsys):
+    with_claude_provider(env, fake_claude_auth(tmp_path, 10, logged_in=False))
+    agent.main(["status"])
+    assert "!! NOT signed in" in capsys.readouterr().out

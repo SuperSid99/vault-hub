@@ -320,6 +320,29 @@ def ask_claude_code(cfg: dict, model: str | None, prompt: str, state_dir: Path) 
     return "" if res.get("is_error") else str(res.get("result", ""))
 
 
+def claude_sign_in(cfg: dict, state_dir: Path) -> dict | None:
+    """Claude Code's sign-in, as the user it runs as: {"signed_in": bool, "expires": epoch seconds or None}.
+    None when it can't be checked (not installed, or no answer)."""
+    import datetime as dt
+    L = Launcher.for_run("claude-code", cfg, "claude-ask", state_dir)
+    exe = L.exe()
+    if not exe:
+        return None
+    out = L.run([exe, "auth", "status"], "", 30)
+    if not out:
+        return None
+    try:
+        st = json.loads(out[1])
+    except json.JSONDecodeError:
+        return None
+    exp = st.get("loginExpiresAt")
+    try:
+        exp = dt.datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp() if exp else None
+    except ValueError:
+        exp = None
+    return {"signed_in": bool(st.get("loggedIn")), "expires": exp}
+
+
 # --------------------------------------------------------------------------- Codex CLI
 
 def codex_cmd(exe: str, cfg: dict, L: Launcher, last_msg: str, ep: Endpoint | None) -> list[str]:
