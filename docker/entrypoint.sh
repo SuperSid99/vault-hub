@@ -53,7 +53,7 @@ if [ ! -f "$CFG" ]; then
   done
   [ -e "$VAULT_DIR/.stfolder" ] || touch "$VAULT_DIR/.stfolder"
   vault-agent init --vault "$VAULT_DIR" --provider "$PROVIDER"
-  sed -i '0,/^\[agent\]$/s//[agent]\nrequire_marker = ".stfolder"/' "$CFG"
+  grep -q '^require_marker' "$CFG" || sed -i '0,/^\[agent\]$/s//[agent]\nrequire_marker = ".stfolder"/' "$CFG"
   printf '\n# Claude Code, Codex and Gemini CLI run as runner and reach the vault only through the vault MCP service.\n[isolation]\nuser = "runner"\nurl = "http://127.0.0.1:8765/mcp"\n' >> "$CFG"
   log "agent set up: $CFG"
 fi
@@ -68,6 +68,11 @@ if [ "${BACKUP:-1}" = 1 ]; then "$HUB/backup.sh" 2>&1 | sed 's/^/[backup] /'; fi
 # ------------------------------------------------------------------ the vault MCP service
 ALLOW=(); for h in ${MCP_ALLOW_HOSTS:-}; do ALLOW+=(--allow-host "$h"); done
 keep mcp python -m vault_agent.mcp_server --http --host 0.0.0.0 --port 8765 --vault "$VAULT_DIR" "${ALLOW[@]}"
+for _ in $(seq 60); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' -d '{}')" = 401 ] && break
+  sleep 1
+done
+vault-agent status >/dev/null 2>&1 || log "the agent's config doesn't load: vault-agent status"
 
 for c in claude codex gemini; do
   sudo -n -u "$RUNNER" -- env -i HOME=/home/runner PATH="/home/runner/.local/bin:/home/runner/.npm-global/bin:/usr/local/bin:/usr/bin:/bin" \
